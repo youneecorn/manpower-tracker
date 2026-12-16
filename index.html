@@ -65,7 +65,7 @@ if(DEMO){
     async session(){return L.me?who(L.me):null},
     async login(e){L.me=e;sv();return who(e)},
     async logout(){L.me=null;sv()},
-    async load(){return structuredClone(L)},
+    async load(){const me=L.me;Object.assign(L,JSON.parse(localStorage.getItem(KEY)||'{}'),{me});return structuredClone(L)},
     async ins(t,o){L[t].push({...clean(o),id:uid()});sv()},
     async upd(t,id,o){Object.assign(L[t].find(x=>x.id===id),clean(o));sv()},
     async del(t,id){L[t]=L[t].filter(x=>x.id!==id);if(t!=='att')L.att=L.att.filter(a=>a.pid!==id&&a.wid!==id);sv()},
@@ -187,10 +187,13 @@ att(R){
   <form data-t="att" ${e?`data-aid="${e.id}"`:''}><label>Date<input type="date" name="date" value="${e?sgDate(e.tin):today()}" required></label>
   <label>Project / work site<select name="pid" required>${opts(db.projects,p=>p.name+(p.loc?' – '+p.loc:''),e?.pid)}</select></label>
   <label>Worker<select name="wid" required>${opts(db.workers,w=>w.name,e?.wid)}</select></label>
-  <label>Time in<input type="time" name="in" value="${e?sgTime(e.tin):'08:00'}" required></label>
-  <label>Time out${e&&!e.tout?' (blank = still on shift)':''}<input type="time" name="out" value="${e?sgTime(e.tout):'17:00'}" ${e&&!e.tout?'':'required'}></label>
+  <label>Time in<input type="time" name="in" value="${e?(e.tout===e.tin?'':sgTime(e.tin)):'08:00'}"></label>
+  <label>Time out${e&&!e.tout?' (blank = still on shift)':''}<input type="time" name="out" value="${e?(e.tout===e.tin?'':sgTime(e.tout)):'17:00'}"></label>
   <label>Break (min)<input type="number" name="brk" value="${e?(e.brk??0):60}" min="0"></label>
+  <label>Note<input name="note" list="noteList" value="${esc(e?.note??'')}" placeholder="e.g. Half-day MC"></label>
+  <datalist id="noteList">${['MC','Half-day MC','Half day','Absent','Late','Left early','Annual leave','Unpaid leave','Off in lieu'].map(n=>`<option value="${n}">`).join('')}</datalist>
   <button class="btn">${e?'Save changes':'Add'}</button>${e?'<button type="button" class="btn sec" id="cancelAtt">Cancel</button>':''}</form>
+  <p class="hint">For a full-day MC or absence, leave Time in and Time out blank and pick a note: it is recorded with 0 hours. For a half day, enter the hours actually worked and add the note.</p>
   ${e?.src==='mobile'?'<p class="hint">This shift was clocked in from a phone. Its GPS record is kept when you edit it.</p>':''}</div>
   <div class="card"><div class="row">
    <select id="fp"><option value="">All projects</option>${opts(db.projects,p=>p.name,F.pid)}</select>
@@ -199,9 +202,10 @@ att(R){
    <span style="margin-left:auto">${t.h.toFixed(1)} hrs · Rev ${sgd(t.rev)} · Cost ${sgd(t.cost)} · Profit ${pl(t.rev-t.cost)}</span></div>
   <div class="wrap"><table><tr><th>Date</th><th>Worker</th><th>Project</th><th>In</th><th>Out</th><th class="n">Hrs</th><th class="n">OT</th><th class="n">Rest/PH</th><th class="n">Revenue</th><th class="n">Cost</th><th>Notes</th><th></th></tr>
   ${list.map(a=>{const c=R[a.id],p=P(a.pid),d=dist(a.in_lat,a.in_lng,p.lat,p.lng);
-   const notes=[...(c?.flags||[]),a.src==='mobile'?'📱'+(d!=null?` ${Math.round(d)}m`:a.in_lat==null?' no GPS':''):''].filter(Boolean)
-     .map(f=>`<span class="${/>|m$|GPS/.test(f)&&!(d!=null&&d<=(p.radius||300))?'warn':'hint'}">${f}</span>`).join(' ');
-   return `<tr><td>${sgDate(a.tin)}</td><td>${esc(W(a.wid).name)}</td><td>${esc(p.name)}</td><td>${sgTime(a.tin)}</td><td>${a.tout?sgTime(a.tout):'<span class="tag live">on shift</span>'}</td>
+   const notes=[...(a.note?['NOTE:'+a.note]:[]),...(c?.flags||[]),a.src==='mobile'?'📱'+(d!=null?` ${Math.round(d)}m`:a.in_lat==null?' no GPS':''):''].filter(Boolean)
+     
+     .map(f=>f.startsWith('NOTE:')?`<span class="tag" style="background:#fef3c7;color:#78350f">${esc(f.slice(5))}</span>`:f).map(f=>f.startsWith('<span')?f:`<span class="${/>|m$|GPS/.test(f)&&!(d!=null&&d<=(p.radius||300))?'warn':'hint'}">${f}</span>`).join(' ');
+   return `<tr><td>${sgDate(a.tin)}</td><td>${esc(W(a.wid).name)}</td><td>${esc(p.name)}</td><td>${a.tout===a.tin?'—':sgTime(a.tin)}</td><td>${a.tout===a.tin?'—':a.tout?sgTime(a.tout):'<span class="tag live">on shift</span>'}</td>
    ${c?`<td class="n">${c.h.toFixed(2)}</td><td class="n">${c.ot.toFixed(2)}</td><td class="n">${c.rp.toFixed(2)}</td><td class="n">${sgd(c.rev)}</td><td class="n">${sgd(c.cost)}</td>`:'<td colspan=5></td>'}
    <td>${notes}</td><td><button class="btn sec" data-eatt="${a.id}">Edit</button> <button class="x" data-del="att:${a.id}">×</button></td></tr>`}).join('')||'<tr><td colspan=12>No records in this range.</td></tr>'}
   </table></div><p class="hint">📱 = clocked in from phone, with distance from site. Orange notes need checking.</p></div>`},
@@ -386,7 +390,7 @@ async function render(){
   const tabs={dash:'Dashboard',att:'Attendance',proj:'Projects',wrk:'Workers',inv:'Invoices',quo:'Quotations',set:'Settings'};
   root.innerHTML=`${DEMO?'<div class="demo">Demo mode: data is saved in this browser only. Add your Supabase keys in config.js to share across devices.</div>':''}
   <header><h1>Manpower Tracker SG</h1><nav id="nav">${Object.entries(tabs).map(([k,v])=>`<button data-t="${k}" class="${k===tab?'on':''}">${v}</button>`).join('')}</nav>
-  <button class="lo" id="logout">Log out</button></header><main>${V[tab](R)}</main>`;
+  <button class="lo" id="logout">Log out</button></header><main>${['dash','att'].includes(tab)?`<p class="hint">● Live: worker clock-ins and clock-outs refresh every 15 seconds. Last updated ${new Date().toLocaleTimeString('en-GB',TZ)}</p>`:''}${V[tab](R)}</main>`;
 }
 function loginView(err=''){
   root.innerHTML=`${DEMO?'<div class="demo">Demo mode</div>':''}<div class="login card"><h2>Manpower Tracker SG</h2>
@@ -401,8 +405,9 @@ const run=f=>async e=>{try{await f(e)}catch(err){alert(err.message)}};
 document.addEventListener('submit',run(async e=>{e.preventDefault();const f=e.target,o=Object.fromEntries(new FormData(f));
   if(f.id==='fLogin'){try{me=await store.login(o.e,o.p);me?render():loginView('No access')}catch(err){loginView(err.message)}return}
   if(f.id==='fSet'){o.ph=o.ph.split(/\s+/).filter(Boolean);for(const k of['gst','day','week','ot','rp'])o[k]=+o[k];await store.saveSettings(o);alert('Saved');return render()}
-  if(f.dataset.t==='att'){let tin=toISO(o.date,o.in),tout=o.out?toISO(o.date,o.out):null;if(tout&&tout<=tin)tout=new Date(new Date(tout).getTime()+864e5).toISOString();
-    const rec={pid:o.pid,wid:o.wid,tin,tout,brk:+o.brk||0};
+  if(f.dataset.t==='att'){if(!o.in&&!o.note)return alert('Enter a time in, or a note such as MC for a day not worked.');
+    let tin=toISO(o.date,o.in||'00:00'),tout=!o.in?tin:o.out?toISO(o.date,o.out):null;if(tout&&tout<tin)tout=new Date(new Date(tout).getTime()+864e5).toISOString();
+    const rec={pid:o.pid,wid:o.wid,tin,tout,brk:o.in?+o.brk||0:0,note:o.note||null};
     if(f.dataset.aid){await store.upd('att',f.dataset.aid,rec);EA=null}else await store.ins('att',{...rec,src:'admin'})}
   else if(f.dataset.id){await store.upd(f.dataset.t,f.dataset.id,o);EP=null}
   else await store.ins(f.dataset.t,o);
@@ -426,15 +431,17 @@ document.addEventListener('click',run(async e=>{const t=e.target;
   if(t.id==='logout')return;
   if(t.dataset.del&&confirm('Delete this record? Deleting a project or worker also deletes their attendance.')){const[k,i]=t.dataset.del.split(':');await store.del(k,i);render()}
   if(t.id==='mkinv'){const c=$('#ic').value,m=$('#im').value;invoice(db.projects.filter(p=>p.client===c),m+'-01',m+'-31',`INV-${m.replace('-','')}-${code(c)}`,m)}
-  if(t.id==='csv'){const R=calcAll(),rows=[['Date','Worker','Project','Client','In','Out','Hours','Normal','OT','Rest/PH','Revenue','Cost','Profit','Flags']];
+  if(t.id==='csv'){const R=calcAll(),rows=[['Date','Worker','Project','Client','In','Out','Hours','Normal','OT','Rest/PH','Revenue','Cost','Profit','Note','Flags']];
     db.att.forEach(a=>{const c=R[a.id];if(!c)return;const p=P(a.pid);rows.push([c.date,W(a.wid).name,p.name,p.client,sgTime(a.tin),sgTime(a.tout),
-      ...[c.h,c.n,c.ot,c.rp,c.rev,c.cost,c.rev-c.cost].map(v=>v.toFixed(2)),c.flags.join('; ')])});
+      ...[c.h,c.n,c.ot,c.rp,c.rev,c.cost,c.rev-c.cost].map(v=>v.toFixed(2)),a.note||'',c.flags.join('; ')])});
     const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\n');
     const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));l.download='attendance.csv';l.click()}
 }));
 document.addEventListener('click',e=>{if(e.target.id==='logout')logout()});
 
 try{me=await store.session()}catch(e){me=null}
+setInterval(()=>{const busy=EA||EP||document.activeElement?.matches?.('input,select,textarea')||document.hidden;
+  if(me?.role==='admin'&&['dash','att'].includes(tab)&&!busy)render().catch(()=>{})},15000);
 me?render():loginView();
 </script>
 </body>

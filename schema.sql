@@ -22,7 +22,7 @@ create table att (
   wid uuid references workers on delete cascade,
   tin timestamptz not null, tout timestamptz, brk int default 60,
   in_lat float8, in_lng float8, out_lat float8, out_lng float8,
-  src text default 'admin'
+  src text default 'admin', note text
 );
 
 create function is_admin() returns boolean language sql stable security definer set search_path = public as
