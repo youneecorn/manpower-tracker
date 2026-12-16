@@ -6,7 +6,7 @@ create table settings (id int primary key default 1 check (id = 1), data jsonb n
 create table projects (
   id uuid primary key default gen_random_uuid(),
   name text not null, client text not null, client_addr text, loc text,
-  lat float8, lng float8, radius int default 300,
+  pax int, lat float8, lng float8, radius int default 300,
   start_date date, end_date date,
   rate numeric not null default 0, cost numeric not null default 0,
   ot_mult numeric, ph_mult numeric, brk int default 60

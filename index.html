@@ -64,6 +64,7 @@ if(DEMO){
     async logout(){L.me=null;sv()},
     async load(){return structuredClone(L)},
     async ins(t,o){L[t].push({...clean(o),id:uid()});sv()},
+    async upd(t,id,o){Object.assign(L[t].find(x=>x.id===id),clean(o));sv()},
     async del(t,id){L[t]=L[t].filter(x=>x.id!==id);if(t!=='att')L.att=L.att.filter(a=>a.pid!==id&&a.wid!==id);sv()},
     async saveSettings(s){L.settings=s;sv()},
     async mine(wid){const d=new Date().toISOString().slice(0,10);
@@ -87,6 +88,7 @@ if(DEMO){
       const [projects,workers,att,s]=await Promise.all([q('projects'),q('workers'),q('att'),q('settings')]);
       return{projects,workers,att,settings:{...DEF_SETTINGS,...(s[0]?.data||{})}}},
     async ins(t,o){ok(await sb.from(t).insert(clean(o)))},
+    async upd(t,id,o){ok(await sb.from(t).update(clean(o)).eq('id',id))},
     async del(t,id){ok(await sb.from(t).delete().eq('id',id))},
     async saveSettings(s){ok(await sb.from('settings').upsert({id:1,data:s}))},
     async mine(){const [projects,att]=await Promise.all([sb.rpc('my_projects').then(ok),
@@ -121,7 +123,8 @@ function weekKey(d){const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()
 // Based on Employment Act Part IV: normal hours = day limit (8, or 9 on a 5-day week) and max 44/week;
 // OT at least 1.5x; rest-day / public-holiday hours paid at the rest-day multiplier (default 2x, simplified);
 // warns when a day is over 12 hrs or a worker's OT is over 72 hrs/month. The break is only deducted on shifts over 6 hrs.
-let db, me, tab='dash', F=null;
+let db, me, tab='dash', F=null, EP=null;
+const code=s=>String(s||'').replace(/[^A-Z]/gi,'').slice(0,4).toUpperCase();
 const P=i=>db.projects.find(p=>p.id===i)||{}, W=i=>db.workers.find(w=>w.id===i)||{};
 function calcAll(){
   const S=db.settings, ph=new Set(S.ph), res={}, wk={}, mo={};
@@ -155,11 +158,11 @@ dash(R){
     <div class="kpi"><span>All-time profit</span><b>${pl(all.rev-all.cost)}</b></div></div>
   ${live.length?`<div class="card"><h2>On shift now</h2>${live.map(a=>`<div>${esc(W(a.wid).name)} · ${esc(P(a.pid).name)} · since ${sgTime(a.tin)}</div>`).join('')}</div>`:''}
   <div class="card"><h2>Project P&amp;L</h2><div class="wrap"><table>
-  <tr><th>Project</th><th>Client</th><th>Location</th><th>Period</th><th class="n">Hours</th><th class="n">OT</th><th class="n">Rest/PH</th><th class="n">Revenue</th><th class="n">Cost</th><th class="n">Profit</th><th class="n">Margin</th></tr>
+  <tr><th>Project</th><th>Client</th><th>Location</th><th>Period</th><th class="n">Today / Pax</th><th class="n">Hours</th><th class="n">OT</th><th class="n">Rest/PH</th><th class="n">Revenue</th><th class="n">Cost</th><th class="n">Profit</th><th class="n">Margin</th></tr>
   ${db.projects.map(p=>{const s=sum(db.att.filter(a=>a.pid===p.id).map(a=>a.id),R),pr=s.rev-s.cost;
-   return `<tr><td>${esc(p.name)}</td><td>${esc(p.client)}</td><td>${esc(p.loc)}</td><td>${p.start_date||''} → ${p.end_date||'ongoing'}</td>
+   return `<tr><td>${esc(p.name)}</td><td>${esc(p.client)}</td><td>${esc(p.loc)}</td><td>${p.start_date||''} → ${p.end_date||'ongoing'}</td><td class="n">${new Set(db.att.filter(a=>a.pid===p.id&&sgDate(a.tin)===today()).map(a=>a.wid)).size} / ${p.pax??'-'}</td>
    <td class="n">${s.h.toFixed(1)}</td><td class="n">${s.ot.toFixed(1)}</td><td class="n">${s.rp.toFixed(1)}</td><td class="n">${sgd(s.rev)}</td><td class="n">${sgd(s.cost)}</td>
-   <td class="n">${pl(pr)}</td><td class="n">${s.rev?(pr/s.rev*100).toFixed(1)+'%':'-'}</td></tr>`}).join('')||'<tr><td colspan=11>Add a project to get started.</td></tr>'}
+   <td class="n">${pl(pr)}</td><td class="n">${s.rev?(pr/s.rev*100).toFixed(1)+'%':'-'}</td></tr>`}).join('')||'<tr><td colspan=12>Add a project to get started.</td></tr>'}
   </table></div></div>`},
 
 att(R){
@@ -188,28 +191,25 @@ att(R){
    <td>${notes}</td><td><button class="x" data-del="att:${a.id}">×</button></td></tr>`}).join('')||'<tr><td colspan=12>No records in this range.</td></tr>'}
   </table></div><p class="hint">📱 = clocked in from phone, with distance from site. Orange notes need checking.</p></div>`},
 
-proj(){return `<div class="card"><h2>Add project</h2>
-  <form data-t="projects"><label>Project name<input name="name" required></label>
-  <label>Client company<input name="client" required></label>
-  <label>Client billing address<input name="client_addr"></label>
-  <label>Site location<input name="loc" placeholder="e.g. 10 Tuas Ave 1"></label>
-  <label>Site latitude (optional)<input name="lat" type="number" step="any" placeholder="1.3201"></label>
-  <label>Site longitude (optional)<input name="lng" type="number" step="any" placeholder="103.6440"></label>
-  <label>Clock-in radius (m)<input name="radius" type="number" value="300"></label>
-  <label>Start date<input type="date" name="start_date" required></label>
-  <label>End date<input type="date" name="end_date"></label>
-  <label>Charge rate / hr (S$)<input type="number" step="0.01" name="rate" required></label>
-  <label>Default worker cost / hr (S$)<input type="number" step="0.01" name="cost" required></label>
-  <label>Client OT multiplier<input type="number" step="0.01" name="ot_mult" placeholder="${db.settings.ot}"></label>
-  <label>Client Rest/PH multiplier<input type="number" step="0.01" name="ph_mult" placeholder="${db.settings.rp}"></label>
-  <label>Break (min)<input type="number" name="brk" value="60"></label>
-  <button class="btn">Add project</button></form>
-  <p class="hint">Tip: get latitude/longitude by long-pressing the site in Google Maps.</p></div>
-  <div class="card wrap"><table><tr><th>Project</th><th>Client</th><th>Location</th><th>Start</th><th>End</th><th class="n">Rate/hr</th><th class="n">Cost/hr</th><th>Status</th><th></th></tr>
-  ${db.projects.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.client)}</td><td>${esc(p.loc)}${p.lat?' 📍':''}</td><td>${p.start_date||''}</td><td>${p.end_date||'-'}</td>
+proj(){const e=EP?P(EP):{radius:300,brk:60},
+  fi=(k,l,x='')=>`<label>${l}<input name="${k}" value="${esc(e[k]??'')}" ${x}></label>`;
+  return `<div class="card"><h2>${EP?'Edit project: '+esc(e.name):'Add project'}</h2>
+  <form data-t="projects" ${EP?`data-id="${EP}"`:''}>
+  ${fi('name','Project name','required')}${fi('client','Client company','required')}${fi('client_addr','Client billing address')}
+  ${fi('loc','Site location','placeholder="e.g. 10 Tuas Ave 1"')}${fi('pax','Workers needed (pax)','type="number" min="0"')}
+  ${fi('lat','Site latitude (optional)','type="number" step="any" placeholder="1.3201"')}${fi('lng','Site longitude (optional)','type="number" step="any" placeholder="103.6440"')}
+  ${fi('radius','Clock-in radius (m)','type="number"')}
+  ${fi('start_date','Start date','type="date" required')}${fi('end_date','End date (set when finished)','type="date"')}
+  ${fi('rate','Charge rate / hr (S$)','type="number" step="0.01" required')}${fi('cost','Default worker cost / hr (S$)','type="number" step="0.01" required')}
+  ${fi('ot_mult','Client OT multiplier',`type="number" step="0.01" placeholder="${db.settings.ot}"`)}${fi('ph_mult','Client Rest/PH multiplier',`type="number" step="0.01" placeholder="${db.settings.rp}"`)}
+  ${fi('brk','Break (min)','type="number"')}
+  <button class="btn">${EP?'Save changes':'Add project'}</button>${EP?'<button type="button" class="btn sec" id="cancelEdit">Cancel</button>':''}</form>
+  <p class="hint">Tip: get latitude/longitude by long-pressing the site in Google Maps. Set the end date when a project finishes to unlock its final invoice.</p></div>
+  <div class="card wrap"><table><tr><th>Project</th><th>Client</th><th>Location</th><th class="n">Pax</th><th>Start</th><th>End</th><th class="n">Rate/hr</th><th class="n">Cost/hr</th><th>Status</th><th></th></tr>
+  ${db.projects.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.client)}</td><td>${esc(p.loc)}${p.lat?' 📍':''}</td><td class="n">${p.pax??'-'}</td><td>${p.start_date||''}</td><td>${p.end_date||'-'}</td>
    <td class="n">${sgd(+p.rate)}</td><td class="n">${sgd(+p.cost)}</td>
    <td>${p.end_date&&p.end_date<today()?'<span class="tag done">Completed</span>':'<span class="tag">Active</span>'}</td>
-   <td><button class="x" data-del="projects:${p.id}">×</button></td></tr>`).join('')}</table></div>`},
+   <td>${p.end_date?`<button class="btn sec" data-pinv="${p.id}">Invoice</button> `:''}<button class="btn sec" data-edit="${p.id}">Edit</button> <button class="x" data-del="projects:${p.id}">×</button></td></tr>`).join('')}</table></div>`},
 
 wrk(R){return `<div class="card"><h2>Add worker</h2>
   <form data-t="workers"><label>Name<input name="name" required></label>
@@ -231,7 +231,10 @@ inv(){const clients=[...new Set(db.projects.map(p=>p.client))];
   <select id="ic">${clients.map(c=>`<option>${esc(c)}</option>`).join('')}</select>
   <input type="month" id="im" value="${today().slice(0,7)}">
   <button class="btn" id="mkinv">Open invoice → Save as PDF</button></div>
-  <p class="hint">Opens a print-ready invoice. In the print dialog, choose "Save as PDF".</p></div>`},
+  <p class="hint">Opens a print-ready invoice. In the print dialog, choose "Save as PDF".</p></div>
+  <div class="card wrap"><h2>Final invoice per project</h2><table><tr><th>Project</th><th>Client</th><th>Period</th><th></th></tr>
+  ${db.projects.filter(p=>p.end_date).map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.client)}</td><td>${p.start_date||''} → ${p.end_date}</td>
+   <td><button class="btn" data-pinv="${p.id}">Open invoice</button></td></tr>`).join('')||'<tr><td colspan=4 class="hint">Set an end date on a project (Projects → Edit) to generate its final invoice.</td></tr>'}</table></div>`},
 
 set(){const s=db.settings;return `<div class="card"><h2>Company</h2><form id="fSet">
   <label>Company name<input name="company" value="${esc(s.company)}"></label>
@@ -249,20 +252,20 @@ set(){const s=db.settings;return `<div class="card"><h2>Company</h2><form id="fS
   Rest-day and PH pay are simplified to one multiplier; check against MOM's rules for monthly-rated staff.</p></div>`}
 };
 
-function invoice(client,mon){
-  const R=calcAll(), S=db.settings, ps=db.projects.filter(p=>p.client===client), lines=[];
-  for(const p of ps){const ids=db.att.filter(a=>a.pid===p.id&&R[a.id]&&R[a.id].date.startsWith(mon)).map(a=>a.id),s=sum(ids,R),r=+p.rate;
+function invoice(ps,from,to,no,period){
+  const R=calcAll(), S=db.settings, lines=[], client=ps[0]?.client||'';
+  for(const p of ps){const ids=db.att.filter(a=>a.pid===p.id&&R[a.id]&&R[a.id].date>=from&&R[a.id].date<=to).map(a=>a.id),s=sum(ids,R),r=+p.rate;
     const om=+p.ot_mult||S.ot, pm=+p.ph_mult||S.rp;
     if(s.n)lines.push([`${p.name}: normal hours`,s.n,r]);
     if(s.ot)lines.push([`${p.name}: overtime (×${om})`,s.ot,r*om]);
     if(s.rp)lines.push([`${p.name}: rest day / PH (×${pm})`,s.rp,r*pm]);}
-  if(!lines.length)return alert('No completed hours for this client in '+mon);
-  const sub=lines.reduce((t,l)=>t+l[1]*l[2],0), gst=S.gstno?sub*S.gst/100:0, no=`INV-${mon.replace('-','')}-${client.replace(/[^A-Z]/gi,'').slice(0,4).toUpperCase()}`;
+  if(!lines.length)return alert('No completed hours to invoice for '+period);
+  const sub=lines.reduce((t,l)=>t+l[1]*l[2],0), gst=S.gstno?sub*S.gst/100:0;
   const w=open('','_blank');w.document.write(`<!DOCTYPE html><title>${no}</title><style>body{font:14px system-ui;max-width:760px;margin:40px auto;color:#111}
   table{width:100%;border-collapse:collapse;margin:24px 0}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}.n{text-align:right}
   .top{display:flex;justify-content:space-between}h1{margin:0 0 4px}.tot td{font-weight:700;border:0}</style>
   <div class="top"><div><h1>${S.gstno?'TAX INVOICE':'INVOICE'}</h1>${esc(S.company)}<br>${esc(S.addr)}<br>UEN: ${esc(S.uen)}${S.gstno?'<br>GST Reg: '+esc(S.gstno):''}</div>
-  <div class="n"><b>${no}</b><br>Date: ${today()}<br>Period: ${mon}</div></div>
+  <div class="n"><b>${no}</b><br>Date: ${today()}<br>Period: ${period}</div></div>
   <p><b>Bill to:</b><br>${esc(client)}<br>${esc(ps[0]?.client_addr||'')}</p>
   <table><tr><th>Description</th><th class="n">Hours</th><th class="n">Rate</th><th class="n">Amount</th></tr>
   ${lines.map(l=>`<tr><td>${esc(l[0])}</td><td class="n">${l[1].toFixed(2)}</td><td class="n">${sgd(l[2])}</td><td class="n">${sgd(l[1]*l[2])}</td></tr>`).join('')}
@@ -321,14 +324,18 @@ document.addEventListener('submit',run(async e=>{e.preventDefault();const f=e.ta
   if(f.id==='fSet'){o.ph=o.ph.split(/\s+/).filter(Boolean);for(const k of['gst','day','week','ot','rp'])o[k]=+o[k];await store.saveSettings(o);alert('Saved');return render()}
   if(f.dataset.t==='att'){let tin=toISO(o.date,o.in),tout=toISO(o.date,o.out);if(tout<=tin)tout=new Date(new Date(tout).getTime()+864e5).toISOString();
     await store.ins('att',{pid:o.pid,wid:o.wid,tin,tout,brk:+o.brk||0,src:'admin'})}
+  else if(f.dataset.id){await store.upd(f.dataset.t,f.dataset.id,o);EP=null}
   else await store.ins(f.dataset.t,o);
   render()}));
 document.addEventListener('change',e=>{const m={fp:'pid',ff:'from',ft:'to'}[e.target.id];if(m){F[m]=e.target.value;render()}});
 document.addEventListener('click',run(async e=>{const t=e.target;
-  if(t.dataset.t){tab=t.dataset.t;return render()}
+  if(t.dataset.t&&t.closest('#nav')){tab=t.dataset.t;EP=null;return render()}
+  if(t.dataset.edit){EP=t.dataset.edit;await render();return scrollTo(0,0)}
+  if(t.id==='cancelEdit'){EP=null;return render()}
+  if(t.dataset.pinv){const p=P(t.dataset.pinv);return invoice([p],p.start_date||'0000-01-01',p.end_date,`INV-${p.end_date.replace(/-/g,'')}-${code(p.client)}-${code(p.name)}`,`${p.start_date||''} to ${p.end_date}`)}
   if(t.id==='logout')return;
   if(t.dataset.del&&confirm('Delete this record? Deleting a project or worker also deletes their attendance.')){const[k,i]=t.dataset.del.split(':');await store.del(k,i);render()}
-  if(t.id==='mkinv')invoice($('#ic').value,$('#im').value);
+  if(t.id==='mkinv'){const c=$('#ic').value,m=$('#im').value;invoice(db.projects.filter(p=>p.client===c),m+'-01',m+'-31',`INV-${m.replace('-','')}-${code(c)}`,m)}
   if(t.id==='csv'){const R=calcAll(),rows=[['Date','Worker','Project','Client','In','Out','Hours','Normal','OT','Rest/PH','Revenue','Cost','Profit','Flags']];
     db.att.forEach(a=>{const c=R[a.id];if(!c)return;const p=P(a.pid);rows.push([c.date,W(a.wid).name,p.name,p.client,sgTime(a.tin),sgTime(a.tout),
       ...[c.h,c.n,c.ot,c.rp,c.rev,c.cost,c.rev-c.cost].map(v=>v.toFixed(2)),c.flags.join('; ')])});
