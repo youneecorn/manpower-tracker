@@ -65,7 +65,7 @@ if(DEMO){
     async session(){return L.me?who(L.me):null},
     async login(e){L.me=e;sv();return who(e)},
     async logout(){L.me=null;sv()},
-    async load(){const me=L.me;Object.assign(L,JSON.parse(localStorage.getItem(KEY)||'{}'),{me});return structuredClone(L)},
+    async load(){const me=L.me;Object.assign(L,JSON.parse(localStorage.getItem(KEY)||'{}'),{me});return structuredClone({admins:[],...L,admins:(L.admins||[]).map(email=>({email}))})},
     async ins(t,o){L[t].push({...clean(o),id:uid()});sv()},
     async upd(t,id,o){Object.assign(L[t].find(x=>x.id===id),clean(o));sv()},
     async del(t,id){L[t]=L[t].filter(x=>x.id!==id);if(t!=='att')L.att=L.att.filter(a=>a.pid!==id&&a.wid!==id);sv()},
@@ -78,6 +78,8 @@ if(DEMO){
         const d=dist(lat,lng,+p.lat,+p.lng),r=+p.radius||300;if(d>r)throw Error(`You are ${Math.round(d)} m from the site. Move within ${r} m to clock in, or ask your supervisor.`)}
       L.att.push({id:uid(),pid,wid,tin:new Date().toISOString(),tout:null,brk:p?.brk??60,in_lat:lat,in_lng:lng,src:'mobile'});sv()},
     async createLogin(){return true},
+    async addAdmin(e){L.admins=[...new Set([...(L.admins||[]),e])];sv()},
+    async delAdmin(e){L.admins=(L.admins||[]).filter(x=>x!==e);sv()},
     async clockOut(wid,lat,lng){const a=L.att.find(a=>a.wid===wid&&!a.tout);if(!a)throw Error('Not clocked in');
       Object.assign(a,{tout:new Date().toISOString(),out_lat:lat,out_lng:lng});sv()}
   };
@@ -92,12 +94,14 @@ if(DEMO){
     async login(e,p){ok(await sb.auth.signInWithPassword({email:e,password:p}));return who()},
     async logout(){await sb.auth.signOut()},
     async load(){const q=t=>sb.from(t).select('*').then(ok);
-      const [projects,workers,att,s]=await Promise.all([q('projects'),q('workers'),q('att'),q('settings')]);
-      return{projects,workers,att,settings:{...DEF_SETTINGS,...(s[0]?.data||{})}}},
+      const [projects,workers,att,s,admins]=await Promise.all([q('projects'),q('workers'),q('att'),q('settings'),q('admins')]);
+      return{projects,workers,att,admins,settings:{...DEF_SETTINGS,...(s[0]?.data||{})}}},
     async ins(t,o){ok(await sb.from(t).insert(clean(o)))},
     async upd(t,id,o){ok(await sb.from(t).update(clean(o)).eq('id',id))},
     async del(t,id){ok(await sb.from(t).delete().eq('id',id))},
     async saveSettings(s){ok(await sb.from('settings').upsert({id:1,data:s}))},
+    async addAdmin(e){ok(await sb.from('admins').upsert({email:e}))},
+    async delAdmin(e){ok(await sb.from('admins').delete().eq('email',e))},
     async mine(){const [projects,att]=await Promise.all([sb.rpc('my_projects').then(ok),
       sb.from('att').select('*').order('tin',{ascending:false}).limit(30).then(ok)]);return{projects,att}},
     async clockIn(_,pid,lat,lng){ok(await sb.rpc('clock_in',{p_pid:pid,p_lat:lat,p_lng:lng}))},
@@ -292,7 +296,13 @@ set(){const s=db.settings;return `<div class="card"><h2>Header preview (as print
   <label style="grid-column:1/-1">Public holidays (one YYYY-MM-DD per line, check against MOM's list)<textarea name="ph" rows="6">${s.ph.join('\n')}</textarea></label>
   <button class="btn">Save settings</button></form>
   <p class="hint">Employment Act Part IV defaults: 8 hrs/day (9 for a 5-day week), 44 hrs/week, OT at least 1.5×, max 72 OT hrs/month, max 12 hrs/day.
-  Rest-day and PH pay are simplified to one multiplier; check against MOM's rules for monthly-rated staff.</p></div>`}
+  Rest-day and PH pay are simplified to one multiplier; check against MOM's rules for monthly-rated staff.</p></div>
+  <div class="card"><h2>Admins</h2>
+  <p class="hint">Admins see the full app. Everyone else logs in as a worker (phone clock-in only). An email can't be both: admin always wins.</p>
+  <table>${(db.admins||[]).map(a=>`<tr><td>${esc(a.email)}${a.email.toLowerCase()===me.email?.toLowerCase()?' <span class="tag">you</span>':''}</td>
+   <td>${a.email.toLowerCase()===me.email?.toLowerCase()?'':`<button class="x" data-deladmin="${esc(a.email)}">×</button>`}</td></tr>`).join('')}</table>
+  <form id="fAdmin" style="margin-top:12px"><label>Add admin email<input name="email" type="email" required></label><button class="btn">Add admin</button></form>
+  <p class="hint">The person also needs a login: create one in Workers, or Supabase → Authentication → Users.</p></div>`}
 };
 
 function quotation(){
@@ -417,6 +427,9 @@ const run=f=>async e=>{try{await f(e)}catch(err){alert(err.message)}};
 
 document.addEventListener('submit',run(async e=>{e.preventDefault();const f=e.target,o=Object.fromEntries(new FormData(f));
   if(f.id==='fLogin'){try{me=await store.login(o.e,o.p);me?render():loginView('No access')}catch(err){loginView(err.message)}return}
+  if(f.id==='fAdmin'){const em=o.email.trim().toLowerCase(),w=db.workers.find(w=>w.email?.toLowerCase()===em);
+    if(w&&!confirm(`${w.name} is a worker. As an admin they will see the admin screen instead of phone clock-in. Their attendance history is kept. Continue?`))return;
+    await store.addAdmin(em);return render()}
   if(f.id==='fSet'){o.ph=o.ph.split(/\s+/).filter(Boolean);for(const k of['gst','day','week','ot','rp'])o[k]=+o[k];await store.saveSettings(o);alert('Saved');return render()}
   if(f.dataset.t==='att'){if(!o.in&&!o.note)return alert('Enter a time in, or a note such as MC for a day not worked.');
     let tin=toISO(o.date,o.in||'00:00'),tout=!o.in?tin:o.out?toISO(o.date,o.out):null;if(tout&&tout<tin)tout=new Date(new Date(tout).getTime()+864e5).toISOString();
@@ -439,6 +452,8 @@ document.addEventListener('click',run(async e=>{const t=e.target;
   if(t.dataset.eatt){EA=t.dataset.eatt;await render();return scrollTo(0,0)}
   if(t.id==='cancelAtt'){EA=null;return render()}
   if(t.id==='mkquo')return quotation();
+  if(t.dataset.deladmin){if((db.admins||[]).length<2)return alert('You cannot remove the last admin.');
+    if(confirm(`Remove admin access for ${t.dataset.deladmin}?`)){await store.delAdmin(t.dataset.deladmin);render()}return}
   if(t.dataset.login){const w=W(t.dataset.login),pw=prompt(`Set a password for ${w.name} (${w.email}), at least 6 characters:`);if(pw)await makeLogin(w.email,pw,w.name);return}
   if(t.id==='qreset'&&confirm('Reset the quotation form to defaults?')){Q={...QDEF};saveQ();return render()}
   if(t.dataset.pinv){const p=P(t.dataset.pinv);return invoice([p],p.start_date||'0000-01-01',p.end_date,`INV-${p.end_date.replace(/-/g,'')}-${code(p.client)}-${code(p.name)}`,`${p.start_date||''} to ${p.end_date}`)}
