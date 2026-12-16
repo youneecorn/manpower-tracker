@@ -256,7 +256,7 @@ quo(){const q=Q,fi=(k,l,x='')=>`<label>${l}<input name="${k}" value="${esc(q[k])
   <button type="button" class="btn" id="mkquo">Open quotation → Save as PDF</button></form>
   <p class="hint">Your edits are kept on this device. Company name, address, tel, email, UEN and logo come from Settings.</p></div>`},
 
-set(){const s=db.settings;return `<div class="card"><h2>Company</h2><form id="fSet">
+set(){const s=db.settings;return `<div class="card"><h2>Header preview (as printed on quotations and invoices)</h2>${coHeader(s)}</div><div class="card"><h2>Company</h2><form id="fSet">
   <label>Company name<input name="company" value="${esc(s.company)}"></label>
   <label>UEN<input name="uen" value="${esc(s.uen)}"></label>
   <label>Address<input name="addr" value="${esc(s.addr)}"></label>
@@ -277,7 +277,9 @@ set(){const s=db.settings;return `<div class="card"><h2>Company</h2><form id="fS
 };
 
 function quotation(){
-  const S=db.settings,q=Q,co=esc(S.company),h3=t=>`<h3>${t}</h3>`,P_=t=>`<p>${t}</p>`;
+  const S=db.settings;
+  if(!S.company||S.company===DEF_SETTINGS.company||!S.addr){if(confirm('Your company details (name, address, logo) are not filled in yet, so the header would be blank. Open Settings now?')){tab='set';render()}return}
+  const q=Q,co=esc(S.company),h3=t=>`<h3>${t}</h3>`,P_=t=>`<p>${t}</p>`;
   if(!q.client)return alert('Enter the client company first.');
   const rows=q.rates.split('\n').map(l=>l.split('|').map(x=>x.trim())).filter(r=>r[0]);
   const line=(l)=>`<div class="r">${l}<span>:</span><i></i></div>`, sl=(l,v)=>v?`<div class="r">${l}<span>:</span><span>${esc(v)}</span></div>`:line(l);
@@ -321,6 +323,8 @@ function quotation(){
 
 function invoice(ps,from,to,no,period){
   const R=calcAll(), S=db.settings, lines=[], client=ps[0]?.client||'';
+  if(!S.company||S.company===DEF_SETTINGS.company||!S.addr){if(confirm('Your company details (name, address, logo) are not filled in yet, so the header would be blank. Open Settings now?')){tab='set';render()}return}
+
   for(const p of ps){const ids=db.att.filter(a=>a.pid===p.id&&R[a.id]&&R[a.id].date>=from&&R[a.id].date<=to).map(a=>a.id),s=sum(ids,R),r=+p.rate;
     const om=+p.ot_mult||S.ot, pm=+p.ph_mult||S.rp;
     if(s.n)lines.push([`${p.name}: normal hours`,s.n,r]);
