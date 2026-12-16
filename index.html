@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1d2330">
+<title>Manpower Tracker SG</title>
+<script src="config.js"></script>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#1d2330;--mut:#6b7280;--pri:#0f6fde;--ok:#15803d;--bad:#b91c1c;--warn:#b45309;--line:#e5e7eb}
+*{box-sizing:border-box}body{margin:0;font:15px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--ink);color:#fff;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:18px;margin:0 auto 0 0}
+nav button,.lo{background:none;border:0;color:#cbd5e1;font:inherit;padding:6px 10px;border-radius:6px;cursor:pointer}
+nav button.on{background:#ffffff22;color:#fff}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.demo{background:#fef3c7;color:#78350f;text-align:center;font-size:13px;padding:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.kpi b{display:block;font-size:22px}.kpi span{color:var(--mut);font-size:13px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end}
+label{font-size:12px;color:var(--mut);display:flex;flex-direction:column;gap:4px}
+input,select,textarea{font:inherit;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+.btn{background:var(--pri);color:#fff;border:0;border-radius:6px;padding:8px 14px;font:inherit;cursor:pointer}
+.btn.sec{background:#e5e7eb;color:var(--ink)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--mut);font-weight:600;font-size:12px}
+.n{text-align:right;font-variant-numeric:tabular-nums}
+.wrap{overflow-x:auto}.pos{color:var(--ok)}.neg{color:var(--bad)}.warn{color:var(--warn);font-size:12px}
+.x{background:none;border:0;color:var(--bad);cursor:pointer;font-size:16px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+h2{font-size:16px;margin:0 0 12px}.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:#e0ecff;color:var(--pri)}
+.tag.done{background:#eee;color:var(--mut)}.tag.live{background:#dcfce7;color:var(--ok)}
+.hint{color:var(--mut);font-size:13px}
+/* worker mobile view */
+.clock{max-width:440px;margin:0 auto;text-align:center}
+.big{width:100%;padding:28px;font-size:24px;font-weight:700;border:0;border-radius:16px;color:#fff;cursor:pointer;margin:12px 0}
+.big.in{background:var(--ok)}.big.out{background:var(--bad)}.big:disabled{opacity:.5}
+.clock select{width:100%;padding:14px;font-size:17px}
+.timer{font-size:44px;font-weight:700;font-variant-numeric:tabular-nums;margin:8px 0}
+.login{max-width:360px;margin:40px auto}.login form{grid-template-columns:1fr}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="module">
+// ================= Store: Supabase if configured, else offline demo =================
+const C=window.MPT_CONFIG||{}, DEMO=!(C.supabaseUrl&&C.supabaseKey);
+const DEF_SETTINGS={company:'My Manpower Pte Ltd',uen:'',addr:'',gstno:'',gst:9,day:8,week:44,ot:1.5,rp:2,
+  // 2026 Singapore public holidays incl. observed Mondays. Check them against MOM's published list every year.
+  ph:['2026-01-01','2026-02-17','2026-02-18','2026-03-21','2026-04-03','2026-05-01','2026-05-27','2026-06-01','2026-08-10','2026-11-09','2026-12-25']};
+const clean=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,v===''?null:v]));
+let store;
+if(DEMO){
+  const KEY='mpt-sg-v2', uid=()=>crypto.randomUUID();
+  const L=JSON.parse(localStorage.getItem(KEY)||'null')||{settings:DEF_SETTINGS,projects:[],workers:[],att:[],me:null};
+  const sv=()=>localStorage.setItem(KEY,JSON.stringify(L));
+  const who=e=>{const w=L.workers.find(w=>w.email&&w.email.toLowerCase()===e.toLowerCase());return w?{role:'worker',wid:w.id,name:w.name,email:e}:{role:'admin',email:e}};
+  store={
+    async session(){return L.me?who(L.me):null},
+    async login(e){L.me=e;sv();return who(e)},
+    async logout(){L.me=null;sv()},
+    async load(){return structuredClone(L)},
+    async ins(t,o){L[t].push({...clean(o),id:uid()});sv()},
+    async del(t,id){L[t]=L[t].filter(x=>x.id!==id);if(t!=='att')L.att=L.att.filter(a=>a.pid!==id&&a.wid!==id);sv()},
+    async saveSettings(s){L.settings=s;sv()},
+    async mine(wid){const d=new Date().toISOString().slice(0,10);
+      return{projects:L.projects.filter(p=>!p.end_date||p.end_date>=d),att:L.att.filter(a=>a.wid===wid)}},
+    async clockIn(wid,pid,lat,lng){if(L.att.some(a=>a.wid===wid&&!a.tout))throw Error('Already clocked in');
+      const p=L.projects.find(p=>p.id===pid);L.att.push({id:uid(),pid,wid,tin:new Date().toISOString(),tout:null,brk:p?.brk??60,in_lat:lat,in_lng:lng,src:'mobile'});sv()},
+    async clockOut(wid,lat,lng){const a=L.att.find(a=>a.wid===wid&&!a.tout);if(!a)throw Error('Not clocked in');
+      Object.assign(a,{tout:new Date().toISOString(),out_lat:lat,out_lng:lng});sv()}
+  };
+}else{
+  const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+  const sb=createClient(C.supabaseUrl,C.supabaseKey);
+  const ok=({data,error})=>{if(error)throw Error(error.message);return data};
+  const who=async()=>{const {data:{user}}=await sb.auth.getUser();if(!user)return null;
+    const w=ok(await sb.rpc('whoami'));if(!w)throw Error('This login has no access yet. Ask your admin to add your email.');return{...w,email:user.email}};
+  store={
+    session:who,
+    async login(e,p){ok(await sb.auth.signInWithPassword({email:e,password:p}));return who()},
+    async logout(){await sb.auth.signOut()},
+    async load(){const q=t=>sb.from(t).select('*').then(ok);
+      const [projects,workers,att,s]=await Promise.all([q('projects'),q('workers'),q('att'),q('settings')]);
+      return{projects,workers,att,settings:{...DEF_SETTINGS,...(s[0]?.data||{})}}},
+    async ins(t,o){ok(await sb.from(t).insert(clean(o)))},
+    async del(t,id){ok(await sb.from(t).delete().eq('id',id))},
+    async saveSettings(s){ok(await sb.from('settings').upsert({id:1,data:s}))},
+    async mine(){const [projects,att]=await Promise.all([sb.rpc('my_projects').then(ok),
+      sb.from('att').select('*').order('tin',{ascending:false}).limit(30).then(ok)]);return{projects,att}},
+    async clockIn(_,pid,lat,lng){ok(await sb.rpc('clock_in',{p_pid:pid,p_lat:lat,p_lng:lng}))},
+    async clockOut(_,lat,lng){ok(await sb.rpc('clock_out',{p_lat:lat,p_lng:lng}))}
+  };
+}
+
+// ================= Helpers =================
+const $=s=>document.querySelector(s), root=$('#root');
+const sgd=n=>'S$'+(n||0).toLocaleString('en-SG',{minimumFractionDigits:2,maximumFractionDigits:2});
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const TZ={timeZone:'Asia/Singapore'};
+const sgDate=t=>new Date(t).toLocaleDateString('en-CA',TZ);
+const sgTime=t=>t?new Date(t).toLocaleTimeString('en-GB',{...TZ,hour:'2-digit',minute:'2-digit'}):'';
+const today=()=>sgDate(Date.now());
+const toISO=(d,t)=>new Date(`${d}T${t}:00+08:00`).toISOString();
+const pl=n=>`<span class="${n<0?'neg':'pos'}">${sgd(n)}</span>`;
+const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const opts=(arr,lbl,sel)=>arr.map(x=>`<option value="${x.id}" ${x.id===sel?'selected':''}>${esc(lbl(x))}</option>`).join('');
+function dist(a,b,c,d){if([a,b,c,d].some(v=>v==null||v===''))return null;const r=Math.PI/180,
+  x=Math.sin((c-a)*r/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2;return 12742e3*Math.asin(Math.sqrt(x))}
+const gps=()=>new Promise(r=>navigator.geolocation?navigator.geolocation.getCurrentPosition(
+  p=>r([p.coords.latitude,p.coords.longitude]),()=>r([null,null]),{enableHighAccuracy:true,timeout:10000}):r([null,null]));
+function weekKey(d){const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()-(x.getUTCDay()+6)%7);return x.toISOString().slice(0,10)}
+
+// ================= MOM-style hours & pay =================
+// Based on Employment Act Part IV: normal hours = day limit (8, or 9 on a 5-day week) and max 44/week;
+// OT at least 1.5x; rest-day / public-holiday hours paid at the rest-day multiplier (default 2x, simplified);
+// warns when a day is over 12 hrs or a worker's OT is over 72 hrs/month. The break is only deducted on shifts over 6 hrs.
+let db, me, tab='dash', F=null;
+const P=i=>db.projects.find(p=>p.id===i)||{}, W=i=>db.workers.find(w=>w.id===i)||{};
+function calcAll(){
+  const S=db.settings, ph=new Set(S.ph), res={}, wk={}, mo={};
+  for(const a of db.att.filter(a=>a.tout).sort((a,b)=>a.tin.localeCompare(b.tin))){
+    const p=P(a.pid), w=W(a.wid), date=sgDate(a.tin);
+    let h=(new Date(a.tout)-new Date(a.tin))/36e5; if(h>6)h-=(+a.brk||0)/60; h=Math.max(0,h);
+    const dow=new Date(date+'T00:00:00Z').getUTCDay(), isPH=ph.has(date), isRest=dow==(w.rest_day??0);
+    let n=0,ot=0,rp=0; const flags=[];
+    if(isPH||isRest){rp=h;flags.push(isPH?'PH':'Rest day')}
+    else{n=Math.min(h,+S.day);ot=h-n;const k=a.wid+weekKey(date),used=wk[k]||0,over=Math.max(0,used+n-S.week);n-=over;ot+=over;wk[k]=used+n}
+    const mk=a.wid+date.slice(0,7); mo[mk]=(mo[mk]||0)+ot;
+    if(h>12)flags.push('>12h day'); if(mo[mk]>72)flags.push('OT >72h/mo');
+    const cr=+(w.cost||p.cost)||0, br=+p.rate||0;
+    res[a.id]={date,h,n,ot,rp,flags,cost:cr*(n+ot*S.ot+rp*S.rp),rev:br*(n+ot*(+p.ot_mult||S.ot)+rp*(+p.ph_mult||S.rp))};
+  }
+  return res;
+}
+const sum=(ids,R)=>ids.reduce((t,i)=>{const c=R[i];if(c)for(const k of['h','n','ot','rp','rev','cost'])t[k]+=c[k];return t},{h:0,n:0,ot:0,rp:0,rev:0,cost:0});
+
+// ================= Admin views =================
+const V={
+dash(R){
+  const mon=today().slice(0,7), all=sum(db.att.map(a=>a.id),R), tm=sum(db.att.filter(a=>sgDate(a.tin).startsWith(mon)).map(a=>a.id),R);
+  const live=db.att.filter(a=>!a.tout);
+  return `<div class="kpis">
+    <div class="kpi"><span>On shift now</span><b>${live.length}</b></div>
+    <div class="kpi"><span>Active projects</span><b>${db.projects.filter(p=>!p.end_date||p.end_date>=today()).length}</b></div>
+    <div class="kpi"><span>Hours this month</span><b>${tm.h.toFixed(1)}</b></div>
+    <div class="kpi"><span>Revenue this month</span><b>${sgd(tm.rev)}</b></div>
+    <div class="kpi"><span>Profit this month</span><b>${pl(tm.rev-tm.cost)}</b></div>
+    <div class="kpi"><span>All-time profit</span><b>${pl(all.rev-all.cost)}</b></div></div>
+  ${live.length?`<div class="card"><h2>On shift now</h2>${live.map(a=>`<div>${esc(W(a.wid).name)} · ${esc(P(a.pid).name)} · since ${sgTime(a.tin)}</div>`).join('')}</div>`:''}
+  <div class="card"><h2>Project P&amp;L</h2><div class="wrap"><table>
+  <tr><th>Project</th><th>Client</th><th>Location</th><th>Period</th><th class="n">Hours</th><th class="n">OT</th><th class="n">Rest/PH</th><th class="n">Revenue</th><th class="n">Cost</th><th class="n">Profit</th><th class="n">Margin</th></tr>
+  ${db.projects.map(p=>{const s=sum(db.att.filter(a=>a.pid===p.id).map(a=>a.id),R),pr=s.rev-s.cost;
+   return `<tr><td>${esc(p.name)}</td><td>${esc(p.client)}</td><td>${esc(p.loc)}</td><td>${p.start_date||''} → ${p.end_date||'ongoing'}</td>
+   <td class="n">${s.h.toFixed(1)}</td><td class="n">${s.ot.toFixed(1)}</td><td class="n">${s.rp.toFixed(1)}</td><td class="n">${sgd(s.rev)}</td><td class="n">${sgd(s.cost)}</td>
+   <td class="n">${pl(pr)}</td><td class="n">${s.rev?(pr/s.rev*100).toFixed(1)+'%':'-'}</td></tr>`}).join('')||'<tr><td colspan=11>Add a project to get started.</td></tr>'}
+  </table></div></div>`},
+
+att(R){
+  F=F||{pid:'',from:today().slice(0,8)+'01',to:today()};
+  const list=db.att.filter(a=>{const d=sgDate(a.tin);return(!F.pid||a.pid===F.pid)&&d>=F.from&&d<=F.to}).sort((a,b)=>b.tin.localeCompare(a.tin));
+  const t=sum(list.map(a=>a.id),R);
+  return `<div class="card"><h2>Log attendance manually</h2>
+  <form data-t="att"><label>Date<input type="date" name="date" value="${today()}" required></label>
+  <label>Project<select name="pid" required>${opts(db.projects,p=>p.name)}</select></label>
+  <label>Worker<select name="wid" required>${opts(db.workers,w=>w.name)}</select></label>
+  <label>Time in<input type="time" name="in" value="08:00" required></label>
+  <label>Time out<input type="time" name="out" value="17:00" required></label>
+  <label>Break (min)<input type="number" name="brk" value="60" min="0"></label>
+  <button class="btn">Add</button></form></div>
+  <div class="card"><div class="row">
+   <select id="fp"><option value="">All projects</option>${opts(db.projects,p=>p.name,F.pid)}</select>
+   <input type="date" id="ff" value="${F.from}"> to <input type="date" id="ft" value="${F.to}">
+   <button class="btn sec" id="csv">Export CSV</button>
+   <span style="margin-left:auto">${t.h.toFixed(1)} hrs · Rev ${sgd(t.rev)} · Cost ${sgd(t.cost)} · Profit ${pl(t.rev-t.cost)}</span></div>
+  <div class="wrap"><table><tr><th>Date</th><th>Worker</th><th>Project</th><th>In</th><th>Out</th><th class="n">Hrs</th><th class="n">OT</th><th class="n">Rest/PH</th><th class="n">Revenue</th><th class="n">Cost</th><th>Notes</th><th></th></tr>
+  ${list.map(a=>{const c=R[a.id],p=P(a.pid),d=dist(a.in_lat,a.in_lng,p.lat,p.lng);
+   const notes=[...(c?.flags||[]),a.src==='mobile'?'📱'+(d!=null?` ${Math.round(d)}m`:a.in_lat==null?' no GPS':''):''].filter(Boolean)
+     .map(f=>`<span class="${/>|m$|GPS/.test(f)&&!(d!=null&&d<=(p.radius||300))?'warn':'hint'}">${f}</span>`).join(' ');
+   return `<tr><td>${sgDate(a.tin)}</td><td>${esc(W(a.wid).name)}</td><td>${esc(p.name)}</td><td>${sgTime(a.tin)}</td><td>${a.tout?sgTime(a.tout):'<span class="tag live">on shift</span>'}</td>
+   ${c?`<td class="n">${c.h.toFixed(2)}</td><td class="n">${c.ot.toFixed(2)}</td><td class="n">${c.rp.toFixed(2)}</td><td class="n">${sgd(c.rev)}</td><td class="n">${sgd(c.cost)}</td>`:'<td colspan=5></td>'}
+   <td>${notes}</td><td><button class="x" data-del="att:${a.id}">×</button></td></tr>`}).join('')||'<tr><td colspan=12>No records in this range.</td></tr>'}
+  </table></div><p class="hint">📱 = clocked in from phone, with distance from site. Orange notes need checking.</p></div>`},
+
+proj(){return `<div class="card"><h2>Add project</h2>
+  <form data-t="projects"><label>Project name<input name="name" required></label>
+  <label>Client company<input name="client" required></label>
+  <label>Client billing address<input name="client_addr"></label>
+  <label>Site location<input name="loc" placeholder="e.g. 10 Tuas Ave 1"></label>
+  <label>Site latitude (optional)<input name="lat" type="number" step="any" placeholder="1.3201"></label>
+  <label>Site longitude (optional)<input name="lng" type="number" step="any" placeholder="103.6440"></label>
+  <label>Clock-in radius (m)<input name="radius" type="number" value="300"></label>
+  <label>Start date<input type="date" name="start_date" required></label>
+  <label>End date<input type="date" name="end_date"></label>
+  <label>Charge rate / hr (S$)<input type="number" step="0.01" name="rate" required></label>
+  <label>Default worker cost / hr (S$)<input type="number" step="0.01" name="cost" required></label>
+  <label>Client OT multiplier<input type="number" step="0.01" name="ot_mult" placeholder="${db.settings.ot}"></label>
+  <label>Client Rest/PH multiplier<input type="number" step="0.01" name="ph_mult" placeholder="${db.settings.rp}"></label>
+  <label>Break (min)<input type="number" name="brk" value="60"></label>
+  <button class="btn">Add project</button></form>
+  <p class="hint">Tip: get latitude/longitude by long-pressing the site in Google Maps.</p></div>
+  <div class="card wrap"><table><tr><th>Project</th><th>Client</th><th>Location</th><th>Start</th><th>End</th><th class="n">Rate/hr</th><th class="n">Cost/hr</th><th>Status</th><th></th></tr>
+  ${db.projects.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.client)}</td><td>${esc(p.loc)}${p.lat?' 📍':''}</td><td>${p.start_date||''}</td><td>${p.end_date||'-'}</td>
+   <td class="n">${sgd(+p.rate)}</td><td class="n">${sgd(+p.cost)}</td>
+   <td>${p.end_date&&p.end_date<today()?'<span class="tag done">Completed</span>':'<span class="tag">Active</span>'}</td>
+   <td><button class="x" data-del="projects:${p.id}">×</button></td></tr>`).join('')}</table></div>`},
+
+wrk(R){return `<div class="card"><h2>Add worker</h2>
+  <form data-t="workers"><label>Name<input name="name" required></label>
+  <label>Login email (for phone clock-in)<input name="email" type="email"></label>
+  <label>NRIC/FIN (last 4)<input name="nric4" maxlength="4"></label>
+  <label>Pass type<select name="pass"><option>Citizen/PR</option><option>Work Permit</option><option>S Pass</option><option>E Pass</option></select></label>
+  <label>Phone<input name="phone"></label>
+  <label>Rest day<select name="rest_day">${DAYS.map((d,i)=>`<option value="${i}">${d}</option>`).join('')}</select></label>
+  <label>Cost / hr (S$, blank = project default)<input type="number" step="0.01" name="cost"></label>
+  <button class="btn">Add worker</button></form>
+  <p class="hint">${DEMO?'Demo: log in with the worker\'s email to see their phone screen.':'Then create their login in Supabase → Authentication → Add user (same email).'}</p></div>
+  <div class="card wrap"><table><tr><th>Name</th><th>Email</th><th>NRIC/FIN</th><th>Pass</th><th>Phone</th><th>Rest day</th><th class="n">Cost/hr</th><th class="n">Total hrs</th><th></th></tr>
+  ${db.workers.map(w=>`<tr><td>${esc(w.name)}</td><td>${esc(w.email)}</td><td>${w.nric4?'****'+esc(w.nric4):''}</td><td>${esc(w.pass)}</td><td>${esc(w.phone)}</td><td>${DAYS[w.rest_day??0]}</td>
+   <td class="n">${w.cost?sgd(+w.cost):'default'}</td><td class="n">${sum(db.att.filter(a=>a.wid===w.id).map(a=>a.id),R).h.toFixed(1)}</td>
+   <td><button class="x" data-del="workers:${w.id}">×</button></td></tr>`).join('')}</table></div>`},
+
+inv(){const clients=[...new Set(db.projects.map(p=>p.client))];
+  return `<div class="card"><h2>Client invoice</h2><div class="row">
+  <select id="ic">${clients.map(c=>`<option>${esc(c)}</option>`).join('')}</select>
+  <input type="month" id="im" value="${today().slice(0,7)}">
+  <button class="btn" id="mkinv">Open invoice → Save as PDF</button></div>
+  <p class="hint">Opens a print-ready invoice. In the print dialog, choose "Save as PDF".</p></div>`},
+
+set(){const s=db.settings;return `<div class="card"><h2>Company</h2><form id="fSet">
+  <label>Company name<input name="company" value="${esc(s.company)}"></label>
+  <label>UEN<input name="uen" value="${esc(s.uen)}"></label>
+  <label>Address<input name="addr" value="${esc(s.addr)}"></label>
+  <label>GST reg. no. (blank = no GST)<input name="gstno" value="${esc(s.gstno)}"></label>
+  <label>GST %<input name="gst" type="number" step="0.1" value="${s.gst}"></label>
+  <label>Normal hours / day<input name="day" type="number" step="0.5" value="${s.day}"></label>
+  <label>Normal hours / week<input name="week" type="number" value="${s.week}"></label>
+  <label>OT multiplier (worker)<input name="ot" type="number" step="0.01" value="${s.ot}"></label>
+  <label>Rest/PH multiplier (worker)<input name="rp" type="number" step="0.01" value="${s.rp}"></label>
+  <label style="grid-column:1/-1">Public holidays (one YYYY-MM-DD per line, check against MOM's list)<textarea name="ph" rows="6">${s.ph.join('\n')}</textarea></label>
+  <button class="btn">Save settings</button></form>
+  <p class="hint">Employment Act Part IV defaults: 8 hrs/day (9 for a 5-day week), 44 hrs/week, OT at least 1.5×, max 72 OT hrs/month, max 12 hrs/day.
+  Rest-day and PH pay are simplified to one multiplier; check against MOM's rules for monthly-rated staff.</p></div>`}
+};
+
+function invoice(client,mon){
+  const R=calcAll(), S=db.settings, ps=db.projects.filter(p=>p.client===client), lines=[];
+  for(const p of ps){const ids=db.att.filter(a=>a.pid===p.id&&R[a.id]&&R[a.id].date.startsWith(mon)).map(a=>a.id),s=sum(ids,R),r=+p.rate;
+    const om=+p.ot_mult||S.ot, pm=+p.ph_mult||S.rp;
+    if(s.n)lines.push([`${p.name}: normal hours`,s.n,r]);
+    if(s.ot)lines.push([`${p.name}: overtime (×${om})`,s.ot,r*om]);
+    if(s.rp)lines.push([`${p.name}: rest day / PH (×${pm})`,s.rp,r*pm]);}
+  if(!lines.length)return alert('No completed hours for this client in '+mon);
+  const sub=lines.reduce((t,l)=>t+l[1]*l[2],0), gst=S.gstno?sub*S.gst/100:0, no=`INV-${mon.replace('-','')}-${client.replace(/[^A-Z]/gi,'').slice(0,4).toUpperCase()}`;
+  const w=open('','_blank');w.document.write(`<!DOCTYPE html><title>${no}</title><style>body{font:14px system-ui;max-width:760px;margin:40px auto;color:#111}
+  table{width:100%;border-collapse:collapse;margin:24px 0}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}.n{text-align:right}
+  .top{display:flex;justify-content:space-between}h1{margin:0 0 4px}.tot td{font-weight:700;border:0}</style>
+  <div class="top"><div><h1>${S.gstno?'TAX INVOICE':'INVOICE'}</h1>${esc(S.company)}<br>${esc(S.addr)}<br>UEN: ${esc(S.uen)}${S.gstno?'<br>GST Reg: '+esc(S.gstno):''}</div>
+  <div class="n"><b>${no}</b><br>Date: ${today()}<br>Period: ${mon}</div></div>
+  <p><b>Bill to:</b><br>${esc(client)}<br>${esc(ps[0]?.client_addr||'')}</p>
+  <table><tr><th>Description</th><th class="n">Hours</th><th class="n">Rate</th><th class="n">Amount</th></tr>
+  ${lines.map(l=>`<tr><td>${esc(l[0])}</td><td class="n">${l[1].toFixed(2)}</td><td class="n">${sgd(l[2])}</td><td class="n">${sgd(l[1]*l[2])}</td></tr>`).join('')}
+  <tr class="tot"><td colspan=3 class="n">Subtotal</td><td class="n">${sgd(sub)}</td></tr>
+  ${S.gstno?`<tr class="tot"><td colspan=3 class="n">GST ${S.gst}%</td><td class="n">${sgd(gst)}</td></tr>`:''}
+  <tr class="tot"><td colspan=3 class="n">Total due</td><td class="n">${sgd(sub+gst)}</td></tr></table>
+  <p>Payment terms: 30 days. Thank you for your business.</p><script>print()<\/script>`);w.document.close();
+}
+
+// ================= Worker phone view =================
+let tick;
+async function clockView(msg=''){
+  clearInterval(tick);
+  const {projects,att}=await store.mine(me.wid), open=att.find(a=>a.wid===me.wid&&!a.tout);
+  const pname=id=>projects.find(p=>p.id===id)?.name||'Site';
+  const recent=att.filter(a=>a.tout&&a.wid===me.wid).sort((a,b)=>b.tin.localeCompare(a.tin)).slice(0,7);
+  root.innerHTML=`${DEMO?'<div class="demo">Demo mode</div>':''}<header><h1>Hi, ${esc(me.name)}</h1><button class="lo" id="logout">Log out</button></header>
+  <main class="clock"><div class="card">
+  ${open?`<div class="hint">On shift at <b>${esc(pname(open.pid))}</b> since ${sgTime(open.tin)}</div>
+    <div class="timer" id="timer">--:--</div><button class="big out" id="cout">CLOCK OUT</button>`
+  :`<div class="timer">${sgTime(Date.now())}</div><select id="cp">${opts(projects,p=>p.name+(p.loc?' – '+p.loc:''))}</select>
+    <button class="big in" id="cin" ${projects.length?'':'disabled'}>CLOCK IN</button>`}
+  <div class="${/rror|not|lready/i.test(msg)?'warn':'hint'}">${esc(msg)||'Your location is recorded when you clock in and out.'}</div></div>
+  <div class="card" style="text-align:left"><h2>Recent shifts</h2>${recent.map(a=>`<div class="row" style="justify-content:space-between;margin:0;padding:6px 0;border-bottom:1px solid var(--line)">
+   <span>${sgDate(a.tin)} · ${esc(pname(a.pid))}</span><span>${sgTime(a.tin)}–${sgTime(a.tout)}</span></div>`).join('')||'<div class="hint">None yet</div>'}</div></main>`;
+  if(open){const up=()=>{const s=Math.floor((Date.now()-new Date(open.tin))/1000);$('#timer').textContent=
+    [s/3600,s%3600/60,s%60].map(v=>String(Math.floor(v)).padStart(2,'0')).join(':')};up();tick=setInterval(up,1000)}
+  const act=async(btn,fn,done)=>{btn.disabled=true;btn.textContent='Getting location…';
+    const [lat,lng]=await gps();try{await fn(lat,lng);clockView(done+(lat==null?' (no GPS)':''))}catch(e){clockView('Error: '+e.message)}};
+  const cin=$('#cin'),cout=$('#cout');
+  if(cin)cin.onclick=()=>act(cin,(lat,lng)=>store.clockIn(me.wid,$('#cp').value,lat,lng),'Clocked in ✓');
+  if(cout)cout.onclick=()=>act(cout,(lat,lng)=>store.clockOut(me.wid,lat,lng),'Clocked out ✓');
+}
+
+// ================= Shell, login, events =================
+async function render(){
+  if(me.role==='worker')return clockView();
+  db=await store.load(); const R=calcAll();
+  const tabs={dash:'Dashboard',att:'Attendance',proj:'Projects',wrk:'Workers',inv:'Invoices',set:'Settings'};
+  root.innerHTML=`${DEMO?'<div class="demo">Demo mode: data is saved in this browser only. Add your Supabase keys in config.js to share across devices.</div>':''}
+  <header><h1>Manpower Tracker SG</h1><nav id="nav">${Object.entries(tabs).map(([k,v])=>`<button data-t="${k}" class="${k===tab?'on':''}">${v}</button>`).join('')}</nav>
+  <button class="lo" id="logout">Log out</button></header><main>${V[tab](R)}</main>`;
+}
+function loginView(err=''){
+  root.innerHTML=`${DEMO?'<div class="demo">Demo mode</div>':''}<div class="login card"><h2>Manpower Tracker SG</h2>
+  <form id="fLogin"><label>Email<input name="e" type="email" required autocomplete="username"></label>
+  <label>Password<input name="p" type="password" ${DEMO?'':'required'} autocomplete="current-password"></label>
+  <button class="btn">Log in</button></form>
+  <p class="${err?'warn':'hint'}">${esc(err)||(DEMO?'Demo: any email logs in as admin. A worker\'s email opens their phone clock-in screen.':'')}</p></div>`;
+}
+async function logout(){clearInterval(tick);await store.logout();me=null;loginView()}
+const run=f=>async e=>{try{await f(e)}catch(err){alert(err.message)}};
+
+document.addEventListener('submit',run(async e=>{e.preventDefault();const f=e.target,o=Object.fromEntries(new FormData(f));
+  if(f.id==='fLogin'){try{me=await store.login(o.e,o.p);me?render():loginView('No access')}catch(err){loginView(err.message)}return}
+  if(f.id==='fSet'){o.ph=o.ph.split(/\s+/).filter(Boolean);for(const k of['gst','day','week','ot','rp'])o[k]=+o[k];await store.saveSettings(o);alert('Saved');return render()}
+  if(f.dataset.t==='att'){let tin=toISO(o.date,o.in),tout=toISO(o.date,o.out);if(tout<=tin)tout=new Date(new Date(tout).getTime()+864e5).toISOString();
+    await store.ins('att',{pid:o.pid,wid:o.wid,tin,tout,brk:+o.brk||0,src:'admin'})}
+  else await store.ins(f.dataset.t,o);
+  render()}));
+document.addEventListener('change',e=>{const m={fp:'pid',ff:'from',ft:'to'}[e.target.id];if(m){F[m]=e.target.value;render()}});
+document.addEventListener('click',run(async e=>{const t=e.target;
+  if(t.dataset.t){tab=t.dataset.t;return render()}
+  if(t.id==='logout')return;
+  if(t.dataset.del&&confirm('Delete this record? Deleting a project or worker also deletes their attendance.')){const[k,i]=t.dataset.del.split(':');await store.del(k,i);render()}
+  if(t.id==='mkinv')invoice($('#ic').value,$('#im').value);
+  if(t.id==='csv'){const R=calcAll(),rows=[['Date','Worker','Project','Client','In','Out','Hours','Normal','OT','Rest/PH','Revenue','Cost','Profit','Flags']];
+    db.att.forEach(a=>{const c=R[a.id];if(!c)return;const p=P(a.pid);rows.push([c.date,W(a.wid).name,p.name,p.client,sgTime(a.tin),sgTime(a.tout),
+      ...[c.h,c.n,c.ot,c.rp,c.rev,c.cost,c.rev-c.cost].map(v=>v.toFixed(2)),c.flags.join('; ')])});
+    const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\n');
+    const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));l.download='attendance.csv';l.click()}
+}));
+document.addEventListener('click',e=>{if(e.target.id==='logout')logout()});
+
+try{me=await store.session()}catch(e){me=null}
+me?render():loginView();
+</script>
+</body>
+</html>
