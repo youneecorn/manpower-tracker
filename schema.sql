@@ -53,14 +53,27 @@ language sql stable security definer set search_path = public as $$
   select id, name, loc, lat, lng, radius from projects
   where my_wid() is not null and (end_date is null or end_date >= current_date) order by name $$;
 
-create function clock_in(p_pid uuid, p_lat float8, p_lng float8) returns att
+create or replace function clock_in(p_pid uuid, p_lat float8, p_lng float8) returns att
 language plpgsql security definer set search_path = public as $$
-declare w uuid := my_wid(); r att;
+declare w uuid := my_wid(); r att; p projects; d float8;
 begin
   if w is null then raise exception 'Your login is not linked to a worker'; end if;
   if exists (select 1 from att where wid = w and tout is null) then raise exception 'Already clocked in'; end if;
+  select * into p from projects where id = p_pid;
+  if p.id is null then raise exception 'Project not found'; end if;
+  -- Block clock-in outside the site radius when the project has a site location set.
+  if p.lat is not null and p.lng is not null then
+    if p_lat is null or p_lng is null then
+      raise exception 'Location is needed to clock in. Turn on GPS and allow location access, then try again.';
+    end if;
+    d := 12742000 * asin(sqrt(power(sin(radians(p_lat - p.lat) / 2), 2)
+         + cos(radians(p.lat)) * cos(radians(p_lat)) * power(sin(radians(p_lng - p.lng) / 2), 2)));
+    if d > coalesce(p.radius, 300) then
+      raise exception 'You are % m from the site. Move within % m to clock in, or ask your supervisor.', round(d), coalesce(p.radius, 300);
+    end if;
+  end if;
   insert into att (pid, wid, tin, brk, in_lat, in_lng, src)
-  values (p_pid, w, now(), coalesce((select brk from projects where id = p_pid), 60), p_lat, p_lng, 'mobile')
+  values (p_pid, w, now(), coalesce(p.brk, 60), p_lat, p_lng, 'mobile')
   returning * into r;
   return r;
 end $$;
