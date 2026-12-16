@@ -75,5 +75,10 @@ begin
   return r;
 end $$;
 
+-- Let logged-in users reach the tables and functions (row-level security above still decides what they see).
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
+
 -- Make yourself admin (use the email you will log in with):
 -- insert into admins values ('you@yourcompany.sg');
