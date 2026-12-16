@@ -129,7 +129,7 @@ function weekKey(d){const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()
 // Based on Employment Act Part IV: normal hours = day limit (8, or 9 on a 5-day week) and max 44/week;
 // OT at least 1.5x; rest-day / public-holiday hours paid at the rest-day multiplier (default 2x, simplified);
 // warns when a day is over 12 hrs or a worker's OT is over 72 hrs/month. The break is only deducted on shifts over 6 hrs.
-let db, me, tab='dash', F=null, EP=null;
+let db, me, tab='dash', F=null, EP=null, EA=null;
 const longDate=d=>new Date(d+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'});
 const QDEF={date:'',client:'',addr:'',attn:'HR Manager',period:'',loc:'TBA',value:'Up to a maximum sum of $4500.00**',billing:'Monthly (30-day)',
   paydays:'Seven (7)',notice:'Two Week',rates:'General Worker | 15.00',ratehdr:'Daily Rate Per Hour (Mon to Sat)',otnote:'Daily minimum of 2 Hour OT is compulsory',sname:'',stitle:''};
@@ -182,14 +182,16 @@ att(R){
   F=F||{pid:'',from:today().slice(0,8)+'01',to:today()};
   const list=db.att.filter(a=>{const d=sgDate(a.tin);return(!F.pid||a.pid===F.pid)&&d>=F.from&&d<=F.to}).sort((a,b)=>b.tin.localeCompare(a.tin));
   const t=sum(list.map(a=>a.id),R);
-  return `<div class="card"><h2>Log attendance manually</h2>
-  <form data-t="att"><label>Date<input type="date" name="date" value="${today()}" required></label>
-  <label>Project<select name="pid" required>${opts(db.projects,p=>p.name)}</select></label>
-  <label>Worker<select name="wid" required>${opts(db.workers,w=>w.name)}</select></label>
-  <label>Time in<input type="time" name="in" value="08:00" required></label>
-  <label>Time out<input type="time" name="out" value="17:00" required></label>
-  <label>Break (min)<input type="number" name="brk" value="60" min="0"></label>
-  <button class="btn">Add</button></form></div>
+  const e=EA&&db.att.find(a=>a.id===EA);
+  return `<div class="card"><h2>${e?`Edit attendance: ${esc(W(e.wid).name)}, ${sgDate(e.tin)}`:'Log attendance manually'}</h2>
+  <form data-t="att" ${e?`data-aid="${e.id}"`:''}><label>Date<input type="date" name="date" value="${e?sgDate(e.tin):today()}" required></label>
+  <label>Project / work site<select name="pid" required>${opts(db.projects,p=>p.name+(p.loc?' – '+p.loc:''),e?.pid)}</select></label>
+  <label>Worker<select name="wid" required>${opts(db.workers,w=>w.name,e?.wid)}</select></label>
+  <label>Time in<input type="time" name="in" value="${e?sgTime(e.tin):'08:00'}" required></label>
+  <label>Time out${e&&!e.tout?' (blank = still on shift)':''}<input type="time" name="out" value="${e?sgTime(e.tout):'17:00'}" ${e&&!e.tout?'':'required'}></label>
+  <label>Break (min)<input type="number" name="brk" value="${e?(e.brk??0):60}" min="0"></label>
+  <button class="btn">${e?'Save changes':'Add'}</button>${e?'<button type="button" class="btn sec" id="cancelAtt">Cancel</button>':''}</form>
+  ${e?.src==='mobile'?'<p class="hint">This shift was clocked in from a phone. Its GPS record is kept when you edit it.</p>':''}</div>
   <div class="card"><div class="row">
    <select id="fp"><option value="">All projects</option>${opts(db.projects,p=>p.name,F.pid)}</select>
    <input type="date" id="ff" value="${F.from}"> to <input type="date" id="ft" value="${F.to}">
@@ -201,7 +203,7 @@ att(R){
      .map(f=>`<span class="${/>|m$|GPS/.test(f)&&!(d!=null&&d<=(p.radius||300))?'warn':'hint'}">${f}</span>`).join(' ');
    return `<tr><td>${sgDate(a.tin)}</td><td>${esc(W(a.wid).name)}</td><td>${esc(p.name)}</td><td>${sgTime(a.tin)}</td><td>${a.tout?sgTime(a.tout):'<span class="tag live">on shift</span>'}</td>
    ${c?`<td class="n">${c.h.toFixed(2)}</td><td class="n">${c.ot.toFixed(2)}</td><td class="n">${c.rp.toFixed(2)}</td><td class="n">${sgd(c.rev)}</td><td class="n">${sgd(c.cost)}</td>`:'<td colspan=5></td>'}
-   <td>${notes}</td><td><button class="x" data-del="att:${a.id}">×</button></td></tr>`}).join('')||'<tr><td colspan=12>No records in this range.</td></tr>'}
+   <td>${notes}</td><td><button class="btn sec" data-eatt="${a.id}">Edit</button> <button class="x" data-del="att:${a.id}">×</button></td></tr>`}).join('')||'<tr><td colspan=12>No records in this range.</td></tr>'}
   </table></div><p class="hint">📱 = clocked in from phone, with distance from site. Orange notes need checking.</p></div>`},
 
 proj(){const e=EP?P(EP):{radius:300,brk:60},
@@ -399,8 +401,9 @@ const run=f=>async e=>{try{await f(e)}catch(err){alert(err.message)}};
 document.addEventListener('submit',run(async e=>{e.preventDefault();const f=e.target,o=Object.fromEntries(new FormData(f));
   if(f.id==='fLogin'){try{me=await store.login(o.e,o.p);me?render():loginView('No access')}catch(err){loginView(err.message)}return}
   if(f.id==='fSet'){o.ph=o.ph.split(/\s+/).filter(Boolean);for(const k of['gst','day','week','ot','rp'])o[k]=+o[k];await store.saveSettings(o);alert('Saved');return render()}
-  if(f.dataset.t==='att'){let tin=toISO(o.date,o.in),tout=toISO(o.date,o.out);if(tout<=tin)tout=new Date(new Date(tout).getTime()+864e5).toISOString();
-    await store.ins('att',{pid:o.pid,wid:o.wid,tin,tout,brk:+o.brk||0,src:'admin'})}
+  if(f.dataset.t==='att'){let tin=toISO(o.date,o.in),tout=o.out?toISO(o.date,o.out):null;if(tout&&tout<=tin)tout=new Date(new Date(tout).getTime()+864e5).toISOString();
+    const rec={pid:o.pid,wid:o.wid,tin,tout,brk:+o.brk||0};
+    if(f.dataset.aid){await store.upd('att',f.dataset.aid,rec);EA=null}else await store.ins('att',{...rec,src:'admin'})}
   else if(f.dataset.id){await store.upd(f.dataset.t,f.dataset.id,o);EP=null}
   else await store.ins(f.dataset.t,o);
   render()}));
@@ -412,9 +415,11 @@ document.addEventListener('change',e=>{
       rates:`General Worker | ${(+p.rate||0).toFixed(2)}`};saveQ();return render()}
   if(e.target.closest('#fQuo')){Q[e.target.name]=e.target.value;saveQ();return}const m={fp:'pid',ff:'from',ft:'to'}[e.target.id];if(m){F[m]=e.target.value;render()}});
 document.addEventListener('click',run(async e=>{const t=e.target;
-  if(t.dataset.t&&t.closest('#nav')){tab=t.dataset.t;EP=null;return render()}
+  if(t.dataset.t&&t.closest('#nav')){tab=t.dataset.t;EP=null;EA=null;return render()}
   if(t.dataset.edit){EP=t.dataset.edit;await render();return scrollTo(0,0)}
   if(t.id==='cancelEdit'){EP=null;return render()}
+  if(t.dataset.eatt){EA=t.dataset.eatt;await render();return scrollTo(0,0)}
+  if(t.id==='cancelAtt'){EA=null;return render()}
   if(t.id==='mkquo')return quotation();
   if(t.id==='qreset'&&confirm('Reset the quotation form to defaults?')){Q={...QDEF};saveQ();return render()}
   if(t.dataset.pinv){const p=P(t.dataset.pinv);return invoice([p],p.start_date||'0000-01-01',p.end_date,`INV-${p.end_date.replace(/-/g,'')}-${code(p.client)}-${code(p.name)}`,`${p.start_date||''} to ${p.end_date}`)}
