@@ -77,6 +77,7 @@ if(DEMO){
       if(p?.lat!=null&&p?.lng!=null&&p.lat!==''){if(lat==null)throw Error('Location is needed to clock in. Turn on GPS and allow location access, then try again.');
         const d=dist(lat,lng,+p.lat,+p.lng),r=+p.radius||300;if(d>r)throw Error(`You are ${Math.round(d)} m from the site. Move within ${r} m to clock in, or ask your supervisor.`)}
       L.att.push({id:uid(),pid,wid,tin:new Date().toISOString(),tout:null,brk:p?.brk??60,in_lat:lat,in_lng:lng,src:'mobile'});sv()},
+    async createLogin(){return true},
     async clockOut(wid,lat,lng){const a=L.att.find(a=>a.wid===wid&&!a.tout);if(!a)throw Error('Not clocked in');
       Object.assign(a,{tout:new Date().toISOString(),out_lat:lat,out_lng:lng});sv()}
   };
@@ -100,7 +101,12 @@ if(DEMO){
     async mine(){const [projects,att]=await Promise.all([sb.rpc('my_projects').then(ok),
       sb.from('att').select('*').order('tin',{ascending:false}).limit(30).then(ok)]);return{projects,att}},
     async clockIn(_,pid,lat,lng){ok(await sb.rpc('clock_in',{p_pid:pid,p_lat:lat,p_lng:lng}))},
-    async clockOut(_,lat,lng){ok(await sb.rpc('clock_out',{p_lat:lat,p_lng:lng}))}
+    async clockOut(_,lat,lng){ok(await sb.rpc('clock_out',{p_lat:lat,p_lng:lng}))},
+    // Sign the worker up on a separate client, so the admin stays logged in.
+    async createLogin(e,p){const c=createClient(C.supabaseUrl,C.supabaseKey,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'mpt-tmp'}});
+      const {data,error}=await c.auth.signUp({email:e,password:p});if(error)throw Error(error.message);
+      if(data.user&&!data.user.identities?.length)throw Error('This email already has a login. Reset its password in Supabase → Authentication → Users.');
+      return !!data.session}
   };
 }
 
@@ -233,17 +239,18 @@ proj(){const e=EP?P(EP):{radius:300,brk:60},
 wrk(R){return `<div class="card"><h2>Add worker</h2>
   <form data-t="workers"><label>Name<input name="name" required></label>
   <label>Login email (for phone clock-in)<input name="email" type="email"></label>
+  <label>Login password (min 6, optional)<input name="pw" type="text" minlength="6" autocomplete="off"></label>
   <label>NRIC/FIN (last 4)<input name="nric4" maxlength="4"></label>
   <label>Pass type<select name="pass"><option>Citizen/PR</option><option>Work Permit</option><option>S Pass</option><option>E Pass</option></select></label>
   <label>Phone<input name="phone"></label>
   <label>Rest day<select name="rest_day">${DAYS.map((d,i)=>`<option value="${i}">${d}</option>`).join('')}</select></label>
   <label>Cost / hr (S$, blank = project default)<input type="number" step="0.01" name="cost"></label>
   <button class="btn">Add worker</button></form>
-  <p class="hint">${DEMO?'Demo: log in with the worker\'s email to see their phone screen.':'Then create their login in Supabase → Authentication → Add user (same email).'}</p></div>
+  <p class="hint">${DEMO?'Demo: log in with the worker\'s email to see their phone screen.':'Enter an email and password to create the worker\'s phone login at the same time, or use Create login on the list below.'}</p></div>
   <div class="card wrap"><table><tr><th>Name</th><th>Email</th><th>NRIC/FIN</th><th>Pass</th><th>Phone</th><th>Rest day</th><th class="n">Cost/hr</th><th class="n">Total hrs</th><th></th></tr>
   ${db.workers.map(w=>`<tr><td>${esc(w.name)}</td><td>${esc(w.email)}</td><td>${w.nric4?'****'+esc(w.nric4):''}</td><td>${esc(w.pass)}</td><td>${esc(w.phone)}</td><td>${DAYS[w.rest_day??0]}</td>
    <td class="n">${w.cost?sgd(+w.cost):'default'}</td><td class="n">${sum(db.att.filter(a=>a.wid===w.id).map(a=>a.id),R).h.toFixed(1)}</td>
-   <td><button class="x" data-del="workers:${w.id}">×</button></td></tr>`).join('')}</table></div>`},
+   <td>${w.email?`<button class="btn sec" data-login="${w.id}">Create login</button> `:''}<button class="x" data-del="workers:${w.id}">×</button></td></tr>`).join('')}</table></div>`},
 
 inv(){const clients=[...new Set(db.projects.map(p=>p.client))];
   return `<div class="card"><h2>Client invoice</h2><div class="row">
@@ -399,6 +406,12 @@ function loginView(err=''){
   <button class="btn">Log in</button></form>
   <p class="${err?'warn':'hint'}">${esc(err)||(DEMO?'Demo: any email logs in as admin. A worker\'s email opens their phone clock-in screen.':'')}</p></div>`;
 }
+async function makeLogin(email,pw,name){
+  if(pw.length<6)return alert('The password must be at least 6 characters.');
+  try{const ready=await store.createLogin(email,pw);
+    alert(ready?`Login created for ${name}.\n\nEmail: ${email}\nPassword: ${pw}\n\nSend them the app link; they log in on their phone to clock in.`
+      :`Login created for ${name}, but Supabase wants the email confirmed first.\n\nEither the worker clicks the link in the email Supabase sent, or turn off "Confirm email" (Authentication → Sign In / Providers) and confirm them in Authentication → Users.`)}
+  catch(err){alert('Could not create the login: '+err.message)}}
 async function logout(){clearInterval(tick);await store.logout();me=null;loginView()}
 const run=f=>async e=>{try{await f(e)}catch(err){alert(err.message)}};
 
@@ -410,7 +423,7 @@ document.addEventListener('submit',run(async e=>{e.preventDefault();const f=e.ta
     const rec={pid:o.pid,wid:o.wid,tin,tout,brk:o.in?+o.brk||0:0,note:o.note||null};
     if(f.dataset.aid){await store.upd('att',f.dataset.aid,rec);EA=null}else await store.ins('att',{...rec,src:'admin'})}
   else if(f.dataset.id){await store.upd(f.dataset.t,f.dataset.id,o);EP=null}
-  else await store.ins(f.dataset.t,o);
+  else{const pw=o.pw;delete o.pw;await store.ins(f.dataset.t,o);if(pw&&o.email)await makeLogin(o.email,pw,o.name)}
   render()}));
 document.addEventListener('change',e=>{
   if(e.target.id==='logoFile'){const r=new FileReader();r.onload=()=>{$('[name=logo]').value=r.result;$('#logoPrev').src=r.result};return r.readAsDataURL(e.target.files[0])}
@@ -426,6 +439,7 @@ document.addEventListener('click',run(async e=>{const t=e.target;
   if(t.dataset.eatt){EA=t.dataset.eatt;await render();return scrollTo(0,0)}
   if(t.id==='cancelAtt'){EA=null;return render()}
   if(t.id==='mkquo')return quotation();
+  if(t.dataset.login){const w=W(t.dataset.login),pw=prompt(`Set a password for ${w.name} (${w.email}), at least 6 characters:`);if(pw)await makeLogin(w.email,pw,w.name);return}
   if(t.id==='qreset'&&confirm('Reset the quotation form to defaults?')){Q={...QDEF};saveQ();return render()}
   if(t.dataset.pinv){const p=P(t.dataset.pinv);return invoice([p],p.start_date||'0000-01-01',p.end_date,`INV-${p.end_date.replace(/-/g,'')}-${code(p.client)}-${code(p.name)}`,`${p.start_date||''} to ${p.end_date}`)}
   if(t.id==='logout')return;
