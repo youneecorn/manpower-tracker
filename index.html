@@ -124,6 +124,13 @@ function weekKey(d){const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()
 // OT at least 1.5x; rest-day / public-holiday hours paid at the rest-day multiplier (default 2x, simplified);
 // warns when a day is over 12 hrs or a worker's OT is over 72 hrs/month. The break is only deducted on shifts over 6 hrs.
 let db, me, tab='dash', F=null, EP=null;
+const longDate=d=>new Date(d+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'});
+const QDEF={date:'',client:'',addr:'',attn:'HR Manager',period:'',loc:'TBA',value:'Up to a maximum sum of $4500.00**',billing:'Monthly (30-day)',
+  paydays:'Seven (7)',notice:'Two Week',rates:'General Worker | 15.00',ratehdr:'Daily Rate Per Hour (Mon to Sat)',otnote:'Daily minimum of 2 Hour OT is compulsory',sname:'',stitle:''};
+let Q={...QDEF,...JSON.parse(localStorage.getItem('mpt-quote')||'{}')};const saveQ=()=>localStorage.setItem('mpt-quote',JSON.stringify(Q));
+function coHeader(S,c='#1f8f7d'){return `<div style="display:flex;align-items:center;gap:6mm;margin-bottom:8mm">${S.logo?`<img src="${S.logo}" style="height:22mm">`:''}
+  <div><div style="font-size:20pt;font-weight:700;color:${c}">${esc(S.company)}</div><div style="font-family:Cambria,Georgia,serif;color:${c};margin:2px 0 3px">${esc(S.addr)}</div>
+  <div style="font:bold 9pt Arial;display:flex;gap:7mm;white-space:nowrap">${S.tel?`<span>Tel: ${esc(S.tel)}</span>`:''}${S.email?`<span>Email: ${esc(S.email)}</span>`:''}${S.uen?`<span>Uen: ${esc(S.uen)}</span>`:''}</div></div></div>`}
 const code=s=>String(s||'').replace(/[^A-Z]/gi,'').slice(0,4).toUpperCase();
 const P=i=>db.projects.find(p=>p.id===i)||{}, W=i=>db.workers.find(w=>w.id===i)||{};
 function calcAll(){
@@ -236,10 +243,27 @@ inv(){const clients=[...new Set(db.projects.map(p=>p.client))];
   ${db.projects.filter(p=>p.end_date).map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.client)}</td><td>${p.start_date||''} → ${p.end_date}</td>
    <td><button class="btn" data-pinv="${p.id}">Open invoice</button></td></tr>`).join('')||'<tr><td colspan=4 class="hint">Set an end date on a project (Projects → Edit) to generate its final invoice.</td></tr>'}</table></div>`},
 
+quo(){const q=Q,fi=(k,l,x='')=>`<label>${l}<input name="${k}" value="${esc(q[k])}" ${x}></label>`,
+  ta=(k,l,r=3)=>`<label>${l}<textarea name="${k}" rows="${r}">${esc(q[k])}</textarea></label>`;
+  return `<div class="card"><h2>Quotation for sub-contract works</h2>
+  <div class="row"><select id="qp"><option value="">Fill from a project…</option>${opts(db.projects,p=>p.name+' – '+p.client)}</select>
+  <button class="btn sec" id="qreset">Reset to defaults</button></div>
+  <form id="fQuo">${fi('date','Date','type="date"')}${fi('client','Client company')}${ta('addr','Client address (one line per row)')}${fi('attn','Attn')}
+  ${fi('period','Contract period','placeholder="e.g. 17 & 19 September 2026"')}${fi('loc','Project name / Location')}${fi('value','Project contract value')}
+  ${fi('billing','Invoice basis')}${fi('paydays','Payment within (days)')}${fi('notice','Termination notice')}
+  ${ta('rates','Rates: Category | rate per hour (one per line)')}${fi('ratehdr','Rate column heading')}${fi('otnote','Note under rates')}
+  ${fi('sname','Our signatory name (optional)')}${fi('stitle','Our signatory designation (optional)')}
+  <button type="button" class="btn" id="mkquo">Open quotation → Save as PDF</button></form>
+  <p class="hint">Your edits are kept on this device. Company name, address, tel, email, UEN and logo come from Settings.</p></div>`},
+
 set(){const s=db.settings;return `<div class="card"><h2>Company</h2><form id="fSet">
   <label>Company name<input name="company" value="${esc(s.company)}"></label>
   <label>UEN<input name="uen" value="${esc(s.uen)}"></label>
   <label>Address<input name="addr" value="${esc(s.addr)}"></label>
+  <label>Tel<input name="tel" value="${esc(s.tel)}"></label>
+  <label>Email<input name="email" value="${esc(s.email)}"></label>
+  <label>Logo (PNG/JPG)<input type="file" id="logoFile" accept="image/*"><input type="hidden" name="logo" value="${esc(s.logo)}"></label>
+  <div>${s.logo?`<img id="logoPrev" src="${esc(s.logo)}" style="max-height:48px">`:'<img id="logoPrev" style="max-height:48px">'}</div>
   <label>GST reg. no. (blank = no GST)<input name="gstno" value="${esc(s.gstno)}"></label>
   <label>GST %<input name="gst" type="number" step="0.1" value="${s.gst}"></label>
   <label>Normal hours / day<input name="day" type="number" step="0.5" value="${s.day}"></label>
@@ -251,6 +275,49 @@ set(){const s=db.settings;return `<div class="card"><h2>Company</h2><form id="fS
   <p class="hint">Employment Act Part IV defaults: 8 hrs/day (9 for a 5-day week), 44 hrs/week, OT at least 1.5×, max 72 OT hrs/month, max 12 hrs/day.
   Rest-day and PH pay are simplified to one multiplier; check against MOM's rules for monthly-rated staff.</p></div>`}
 };
+
+function quotation(){
+  const S=db.settings,q=Q,co=esc(S.company),h3=t=>`<h3>${t}</h3>`,P_=t=>`<p>${t}</p>`;
+  if(!q.client)return alert('Enter the client company first.');
+  const rows=q.rates.split('\n').map(l=>l.split('|').map(x=>x.trim())).filter(r=>r[0]);
+  const line=(l)=>`<div class="r">${l}<span>:</span><i></i></div>`, sl=(l,v)=>v?`<div class="r">${l}<span>:</span><span>${esc(v)}</span></div>`:line(l);
+  const w=open('','_blank');w.document.write(`<!DOCTYPE html><title>Quotation - ${esc(q.client)}</title><style>
+  @page{size:A4;margin:12mm 18mm 15mm 24mm}body{margin:0;font-family:Calibri,Carlito,sans-serif;font-size:11.5pt;color:#111}
+  p{margin:0 0 9pt;line-height:1.35}h3{font-size:11.5pt;margin:14pt 0 3pt;break-after:avoid}.t{text-align:center;font-weight:700;text-decoration:underline;margin:14pt 0}
+  table.w{width:100%;border-collapse:collapse}table.a{border-collapse:collapse;width:100%;margin:6pt 0 14pt;border:1.5px solid #000}
+  table.a td,table.a th{border:1px solid #000;padding:2pt 6pt;text-align:center}.sig{display:grid;grid-template-columns:1fr 1fr;gap:10mm;margin-top:20pt;break-inside:avoid}
+  .sig b{display:block;margin:12pt 0 10pt}.r{display:grid;grid-template-columns:24mm 4mm 1fr;margin-bottom:13pt}.r i{border-bottom:1px solid #999}</style>
+  <table class="w"><thead><tr><td>${coHeader(S)}</td></tr></thead><tbody><tr><td>
+  <p><b>Date: ${q.date?longDate(q.date):longDate(today())}</b></p><br>
+  <p><b>${esc(q.client)}</b><br>${q.addr.split('\n').map(esc).join('<br>')}</p><br>
+  ${q.attn?P_('Attn: '+esc(q.attn))+'<br>':''}<p>Dear Sir/Mdm,</p>
+  <p class="t">QUOTATION FOR SUB- CONTRACT WORKS</p>
+  ${P_("We are pleased to submit a quotation for the Subcontract works required to carry out the project at your esteemed organization's project sites")}<br>
+  <p><b>The Contract period :</b> ${esc(q.period)}</p><p><b>Project name / Location :</b> ${esc(q.loc)}</p><p><b>Project Contract Value :</b> ${esc(q.value)}</p><br>
+  ${P_('All ancillary costs, including overtime pay for night work, Sundays, and public holidays, are deemed to be included in the Quote.')}
+  ${h3('1 Scope of Sub – Contract Work')}${P_('Our scope of work shall encompass the execution of Subcontract Works, including skilled, semi-skilled, and unskilled work, as instructed by your organization for your project.')}
+  ${P_('We will be responsible for the welfare of our workers, including wage payment, individual taxation, and the payment of levies.')}
+  ${h3('2 Commencement and Completion Date')}${P_("The Project Duration for the above-mentioned work shall closely adhere to the Client's schedule.")}
+  ${h3('3 Invoices')}${P_(`We are pleased to inform you that our invoices will be submitted on a <b>${esc(q.billing)}</b> basis for payment. We kindly request that the measurements of sub-contracted work or the timecards of our workers, duly certified or signed by your responsible site staff, be promptly provided to us to facilitate our invoicing process.`)}
+  ${h3('4 Payment')}${P_(`Payment for each individual invoice is expected to be made within a maximum period of <b>${esc(q.paydays)}</b> Days from the date of the invoice. No retention funds shall be withheld from payment. All payments are to be remitted exclusively to ${co}.`)}
+  ${P_('In the event that our claims remain outstanding or there is a default in payment within the specified timeframe above, we reserve the right to cease work and withdraw all our personnel from the site.')}
+  ${h3('5 Insurance &amp; Medical')}${P_(`${co} shall provide workmen's compensation (WICA) insurance and Medical Insurance (MI) coverage for our workers, in accordance with the current Workmen's Compensation Act.`)}
+  ${P_("Any other insurance coverage, such as Public Liability, Contractor's All Risk, and Third-Party Insurance, shall be provided by Client.")}
+  ${h3('6 Safety &amp; Health')}${P_(`Personal Protective Equipment (PPE), i.e., safety shoes, safety helmets with chin straps, goggles, and luminous safety vests, shall be provided by ${co}, except for the PPE mentioned as Special Category, which will be provided by the client.`)}
+  ${h3('7 Termination')}${P_(`Either party shall provide advance written notice of ${esc(q.notice)} for termination, or alternatively, the party seeking termination may opt to provide payment equivalent to ${esc(q.notice).replace(/ (\w)/g,(m,c)=>'-'+c.toLowerCase())} contract sum in lieu of the notice period.`)}
+  ${h3('8 Disputes')}${P_(`Any disputes arising regarding the performance of the subcontract works, including matters related to the competence, reliability, and behavior of workmen, as well as disputes concerning labor relations on-site, shall be referred to the Operations Manager of ${co}. Any workman found to be insubordinate or unsuitable shall be promptly replaced upon request.`)}
+  ${h3('9 Others')}${P_(`${co} shall not be responsible for any accidents or damage to persons or properties where our workers are assigned to perform their services under your supervision and direction.`)}
+  ${P_(`${co} shall not be responsible for any project works delay and default.`)}
+  <div style="break-before:page"></div><h3 style="font-size:13pt;color:#1f3864;margin-top:0">Annexure A</h3>
+  <table class="a"><tr><th style="width:12%">S.N</th><th style="width:28%">Category</th><th>${esc(q.ratehdr)}</th></tr>
+  ${rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r[0])}</td><td><b>$${(+r[1]||0).toFixed(2)} / Hour</b></td></tr>`).join('')}</table>
+  ${q.otnote?`<p><b><i>*Note - ${esc(q.otnote)}*</i></b></p>`:''}
+  ${P_('The rates stated in Annexure A shall be fixed for the duration of the contract and are subject to changes only if the rate of Government taxes and levy and other related schemes are increased/ introduced in future.')}
+  ${P_('Please confirm your agreement to the above terms and conditions by signing and affixing your company stamp, and promptly returning the duplicate copy to us')}
+  <div class="sig"><div>Accepted by<b>${esc(q.client)}</b>${line('Name')}${line('Designation')}${line('Signature')}${line('Date')}</div>
+  <div>Accepted by<b>${co}</b>${sl('Name',q.sname)}${sl('Designation',q.stitle)}${line('Signature')}${line('Date')}</div></div>
+  </td></tr></tbody></table><script>onload=()=>print()<\/script>`);w.document.close();
+}
 
 function invoice(ps,from,to,no,period){
   const R=calcAll(), S=db.settings, lines=[], client=ps[0]?.client||'';
@@ -264,7 +331,7 @@ function invoice(ps,from,to,no,period){
   const w=open('','_blank');w.document.write(`<!DOCTYPE html><title>${no}</title><style>body{font:14px system-ui;max-width:760px;margin:40px auto;color:#111}
   table{width:100%;border-collapse:collapse;margin:24px 0}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}.n{text-align:right}
   .top{display:flex;justify-content:space-between}h1{margin:0 0 4px}.tot td{font-weight:700;border:0}</style>
-  <div class="top"><div><h1>${S.gstno?'TAX INVOICE':'INVOICE'}</h1>${esc(S.company)}<br>${esc(S.addr)}<br>UEN: ${esc(S.uen)}${S.gstno?'<br>GST Reg: '+esc(S.gstno):''}</div>
+  ${coHeader(S)}<div class="top"><div><h1>${S.gstno?'TAX INVOICE':'INVOICE'}</h1>UEN: ${esc(S.uen)}${S.gstno?'<br>GST Reg: '+esc(S.gstno):''}</div>
   <div class="n"><b>${no}</b><br>Date: ${today()}<br>Period: ${period}</div></div>
   <p><b>Bill to:</b><br>${esc(client)}<br>${esc(ps[0]?.client_addr||'')}</p>
   <table><tr><th>Description</th><th class="n">Hours</th><th class="n">Rate</th><th class="n">Amount</th></tr>
@@ -304,7 +371,7 @@ async function clockView(msg=''){
 async function render(){
   if(me.role==='worker')return clockView();
   db=await store.load(); const R=calcAll();
-  const tabs={dash:'Dashboard',att:'Attendance',proj:'Projects',wrk:'Workers',inv:'Invoices',set:'Settings'};
+  const tabs={dash:'Dashboard',att:'Attendance',proj:'Projects',wrk:'Workers',inv:'Invoices',quo:'Quotations',set:'Settings'};
   root.innerHTML=`${DEMO?'<div class="demo">Demo mode: data is saved in this browser only. Add your Supabase keys in config.js to share across devices.</div>':''}
   <header><h1>Manpower Tracker SG</h1><nav id="nav">${Object.entries(tabs).map(([k,v])=>`<button data-t="${k}" class="${k===tab?'on':''}">${v}</button>`).join('')}</nav>
   <button class="lo" id="logout">Log out</button></header><main>${V[tab](R)}</main>`;
@@ -327,11 +394,19 @@ document.addEventListener('submit',run(async e=>{e.preventDefault();const f=e.ta
   else if(f.dataset.id){await store.upd(f.dataset.t,f.dataset.id,o);EP=null}
   else await store.ins(f.dataset.t,o);
   render()}));
-document.addEventListener('change',e=>{const m={fp:'pid',ff:'from',ft:'to'}[e.target.id];if(m){F[m]=e.target.value;render()}});
+document.addEventListener('change',e=>{
+  if(e.target.id==='logoFile'){const r=new FileReader();r.onload=()=>{$('[name=logo]').value=r.result;$('#logoPrev').src=r.result};return r.readAsDataURL(e.target.files[0])}
+  if(e.target.id==='qp'){const p=P(e.target.value),fmt=d=>d?longDate(d):'';if(!p.id)return;
+    Q={...Q,client:p.client||'',addr:p.client_addr||'',loc:[p.name,p.loc].filter(Boolean).join(' / '),
+      period:p.start_date?(p.end_date?`${fmt(p.start_date)} to ${fmt(p.end_date)}`:`From ${fmt(p.start_date)}`):Q.period,
+      rates:`General Worker | ${(+p.rate||0).toFixed(2)}`};saveQ();return render()}
+  if(e.target.closest('#fQuo')){Q[e.target.name]=e.target.value;saveQ();return}const m={fp:'pid',ff:'from',ft:'to'}[e.target.id];if(m){F[m]=e.target.value;render()}});
 document.addEventListener('click',run(async e=>{const t=e.target;
   if(t.dataset.t&&t.closest('#nav')){tab=t.dataset.t;EP=null;return render()}
   if(t.dataset.edit){EP=t.dataset.edit;await render();return scrollTo(0,0)}
   if(t.id==='cancelEdit'){EP=null;return render()}
+  if(t.id==='mkquo')return quotation();
+  if(t.id==='qreset'&&confirm('Reset the quotation form to defaults?')){Q={...QDEF};saveQ();return render()}
   if(t.dataset.pinv){const p=P(t.dataset.pinv);return invoice([p],p.start_date||'0000-01-01',p.end_date,`INV-${p.end_date.replace(/-/g,'')}-${code(p.client)}-${code(p.name)}`,`${p.start_date||''} to ${p.end_date}`)}
   if(t.id==='logout')return;
   if(t.dataset.del&&confirm('Delete this record? Deleting a project or worker also deletes their attendance.')){const[k,i]=t.dataset.del.split(':');await store.del(k,i);render()}
