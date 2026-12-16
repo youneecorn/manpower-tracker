@@ -259,7 +259,7 @@ function invoice(ps,from,to,no,period){
     if(s.n)lines.push([`${p.name}: normal hours`,s.n,r]);
     if(s.ot)lines.push([`${p.name}: overtime (×${om})`,s.ot,r*om]);
     if(s.rp)lines.push([`${p.name}: rest day / PH (×${pm})`,s.rp,r*pm]);}
-  if(!lines.length)return alert('No completed hours to invoice for '+period);
+  if(!lines.length)return alert(`Nothing to invoice for ${period}.\n\nThe invoice bills hours worked. Add attendance for ${ps.map(p=>p.name).join(', ')||'this client'} in the Attendance tab, dated within this period. Shifts still clocked in are not counted until they clock out.`);
   const sub=lines.reduce((t,l)=>t+l[1]*l[2],0), gst=S.gstno?sub*S.gst/100:0;
   const w=open('','_blank');w.document.write(`<!DOCTYPE html><title>${no}</title><style>body{font:14px system-ui;max-width:760px;margin:40px auto;color:#111}
   table{width:100%;border-collapse:collapse;margin:24px 0}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}.n{text-align:right}
