@@ -22,7 +22,8 @@ create table att (
   wid uuid references workers on delete cascade,
   tin timestamptz not null, tout timestamptz, brk int default 60,
   in_lat float8, in_lng float8, out_lat float8, out_lng float8,
-  src text default 'admin', note text
+  src text default 'admin', note text,
+  bin timestamptz, bout timestamptz  -- billable in/out set by admin (null = rounded automatically)
 );
 
 create function is_admin() returns boolean language sql stable security definer set search_path = public as
@@ -58,7 +59,7 @@ language plpgsql security definer set search_path = public as $$
 declare w uuid := my_wid(); r att; p projects; d float8;
 begin
   if w is null then raise exception 'Your login is not linked to a worker'; end if;
-  if exists (select 1 from att where wid = w and tout is null) then raise exception 'Already clocked in'; end if;
+  if exists (select 1 from att where wid = w and tout is null and bout is null) then raise exception 'Already clocked in'; end if;
   select * into p from projects where id = p_pid;
   if p.id is null then raise exception 'Project not found'; end if;
   -- Block clock-in outside the site radius when the project has a site location set.
@@ -83,7 +84,7 @@ language plpgsql security definer set search_path = public as $$
 declare r att;
 begin
   update att set tout = now(), out_lat = p_lat, out_lng = p_lng
-  where wid = my_wid() and tout is null returning * into r;
+  where wid = my_wid() and tout is null and bout is null returning * into r;
   if r.id is null then raise exception 'Not clocked in'; end if;
   return r;
 end $$;
